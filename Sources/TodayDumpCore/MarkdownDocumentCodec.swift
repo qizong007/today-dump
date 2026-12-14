@@ -1,0 +1,343 @@
+import Foundation
+
+public struct ParsedMarkdownDay: Equatable, Sendable {
+    public var dateKey: String
+    public var big3Slots: [Big3Item?]
+    public var inbox: [InboxItem]
+    /// Preserves original YAML frontmatter (if any) when editing an existing Obsidian note.
+    public var frontmatterBlock: String?
+    /// Preserves custom H1 header if the user customized it in Obsidian.
+    public var titleLine: String?
+    /// Preserves any user-authored sections outside Big 3 / Tasks / Notes verbatim.
+    public var extraTrailingContent: String?
+
+    public init(
+        dateKey: String,
+        big3Slots: [Big3Item?] = [nil, nil, nil],
+        inbox: [InboxItem] = [],
+        frontmatterBlock: String? = nil,
+        titleLine: String? = nil,
+        extraTrailingContent: String? = nil
+    ) {
+        self.dateKey = dateKey
+        self.big3Slots = DumpDocument.normalizedSlots(big3Slots)
+        self.inbox = inbox
+        self.frontmatterBlock = frontmatterBlock
+        self.titleLine = titleLine
+        self.extraTrailingContent = extraTrailingContent
+    }
+}
+
+public enum MarkdownDocumentCodec {
+    private enum SectionKind {
+        case preamble
+        case big3
+        case tasks
+        case notes
+        case unmanaged
+    }
+
+    public static func parse(
+        _ markdown: String,
+        fallbackDateKey: String,
+        referenceDate: Date = Date()
+    ) -> ParsedMarkdownDay {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        var allLines = normalized.components(separatedBy: "\n")
+
+        // 1. Extract optional YAML frontmatter
+        var frontmatterBlock: String? = nil
+        var detectedDateKey = fallbackDateKey
+        if allLines.first == "---",
+           let endIdx = allLines.dropFirst().firstIndex(of: "---") {
+            let fmLines = Array(allLines[0...endIdx])
+            frontmatterBlock = fmLines.joined(separator: "\n")
+            for line in fmLines {
+                if let dateVal = extractFrontmatterDate(line) {
+                    detectedDateKey = dateVal
+                }
+            }
+            allLines = Array(allLines[(endIdx + 1)...])
+        }
+
+        var titleLine: String? = nil
+        var big3Items: [Big3Item] = []
+        var taskItems: [InboxItem] = []
+        var noteItems: [InboxItem] = []
+        var unmanagedLines: [String] = []
+
+        var section: SectionKind = .preamble
+
+        for line in allLines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if section == .preamble && titleLine == nil && trimmed.hasPrefix("# ") {
+                titleLine = line
+                continue
+            }
+
+            if let nextSection = detectSectionHeading(trimmed) {
+                section = nextSection
+                if nextSection == .unmanaged {
+                    unmanagedLines.append(line)
+                }
+                continue
+            }
+
+            switch section {
+            case .preamble:
+                // Keep any non-empty user content before the first H2 inside unmanaged trailing notes
+                if !trimmed.isEmpty {
+                    unmanagedLines.append(line)
+                }
+
+            case .big3:
+                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                    if big3Items.count < 3 {
+                        big3Items.append(
+                            Big3Item(
+                                text: parsed.text,
+                                isDone: parsed.isDone,
+                                createdAt: parsed.timestamp,
+                                completedAt: parsed.isDone ? parsed.timestamp : nil
+                            )
+                        )
+                    }
+                } else if let plain = parsePlainBullet(trimmed), !isPlaceholderLine(plain) {
+                    if big3Items.count < 3 {
+                        big3Items.append(Big3Item(text: plain, isDone: false, createdAt: referenceDate))
+                    }
+                }
+
+            case .tasks:
+                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                    taskItems.append(
+                        InboxItem(
+                            kind: .todo,
+                            text: parsed.text,
+                            isDone: parsed.isDone,
+                            createdAt: parsed.timestamp,
+                            completedAt: parsed.isDone ? parsed.timestamp : nil
+                        )
+                    )
+                } else if let plain = parsePlainBullet(trimmed), !isPlaceholderLine(plain) {
+                    taskItems.append(InboxItem(kind: .todo, text: plain, isDone: false, createdAt: referenceDate))
+                }
+
+            case .notes:
+                if line.hasPrefix("  ") || line.hasPrefix("\t") {
+                    // Multi-line continuation of the previous quick note
+                    let continuation = line.replacingOccurrences(of: "^(  |\t)", with: "", options: .regularExpression)
+                    if !noteItems.isEmpty {
+                        noteItems[noteItems.count - 1].text += "\n" + continuation
+                    }
+                } else if let parsed = parseNoteBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                    if !isPlaceholderLine(parsed.text) {
+                        noteItems.append(
+                            InboxItem(
+                                kind: .note,
+                                text: parsed.text,
+                                isDone: false,
+                                createdAt: parsed.timestamp
+                            )
+                        )
+                    }
+                } else if !trimmed.isEmpty && !isPlaceholderLine(trimmed) {
+                    noteItems.append(InboxItem(kind: .note, text: trimmed, isDone: false, createdAt: referenceDate))
+                }
+
+            case .unmanaged:
+                unmanagedLines.append(line)
+            }
+        }
+
+        let slots: [Big3Item?] = (0..<3).map { idx in
+            idx < big3Items.count ? big3Items[idx] : nil
+        }
+
+        // Preserve relative order within Tasks and Notes; sort combined inbox newest-first only if timestamps differ meaningfully
+        let combinedInbox = taskItems + noteItems
+
+        let extraContent = unmanagedLines
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return ParsedMarkdownDay(
+            dateKey: detectedDateKey,
+            big3Slots: slots,
+            inbox: combinedInbox,
+            frontmatterBlock: frontmatterBlock,
+            titleLine: titleLine,
+            extraTrailingContent: extraContent.isEmpty ? nil : extraContent
+        )
+    }
+
+    public static func render(_ day: ParsedMarkdownDay) -> String {
+        let activeBig3 = day.big3Slots.compactMap { $0 }
+        let tasks = day.inbox.filter { $0.kind == .todo }
+        let notes = day.inbox.filter { $0.kind == .note }
+
+        var output: [String] = []
+
+        if let existingFM = day.frontmatterBlock, !existingFM.isEmpty {
+            output.append(existingFM)
+        } else {
+            output.append(contentsOf: [
+                "---",
+                "date: \(day.dateKey)",
+                "type: today-dump",
+                "---"
+            ])
+        }
+
+        output.append("")
+        output.append(day.titleLine ?? "# Today Dump · \(day.dateKey)")
+        output.append("")
+
+        output.append("## Big 3")
+        for item in activeBig3 {
+            let mark = item.isDone ? "x" : " "
+            output.append("- [\(mark)] \(singleLine(item.text))")
+        }
+        output.append("")
+
+        output.append("## Tasks")
+        for item in tasks {
+            let mark = item.isDone ? "x" : " "
+            let stamp = DateKeyFormatter.timeString(for: item.createdAt)
+            output.append("- [\(mark)] \(singleLine(item.text)) `\(stamp)`")
+        }
+        output.append("")
+
+        output.append("## Notes")
+        for item in notes {
+            let stamp = DateKeyFormatter.timeString(for: item.createdAt)
+            let noteLines = item.text.components(separatedBy: .newlines)
+            if let first = noteLines.first {
+                output.append("- `\(stamp)` \(first)")
+                for extra in noteLines.dropFirst() {
+                    output.append("  \(extra)")
+                }
+            }
+        }
+        output.append("")
+
+        if let extra = day.extraTrailingContent, !extra.isEmpty {
+            output.append(extra)
+            output.append("")
+        }
+
+        return output.joined(separator: "\n")
+    }
+
+    // MARK: - Private Parsing Helpers
+
+    private static func detectSectionHeading(_ trimmed: String) -> SectionKind? {
+        guard trimmed.hasPrefix("## ") else { return nil }
+        let heading = String(trimmed.dropFirst(3))
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+
+        if heading == "big 3" || heading == "big3" || heading.hasPrefix("big 3") {
+            return .big3
+        }
+        if heading == "tasks" || heading == "todo" || heading == "todos" || heading.contains("tasks") {
+            return .tasks
+        }
+        if heading == "notes" || heading == "quick notes" || heading.contains("notes") {
+            return .notes
+        }
+        return .unmanaged
+    }
+
+    private static func extractFrontmatterDate(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("date:") else { return nil }
+        let raw = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil else {
+            return nil
+        }
+        return raw
+    }
+
+    private struct ParsedTask {
+        let text: String
+        let isDone: Bool
+        let timestamp: Date
+    }
+
+    private static func parseTaskBullet(_ trimmed: String, fallbackDate: Date, dateKey: String) -> ParsedTask? {
+        let pattern = "^[-*]\\s*\\[([ xX])\\]\\s*(.+)$"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let markRange = Range(match.range(at: 1), in: trimmed),
+              let bodyRange = Range(match.range(at: 2), in: trimmed) else {
+            return nil
+        }
+
+        let isDone = trimmed[markRange].lowercased() == "x"
+        let rawBody = String(trimmed[bodyRange]).trimmingCharacters(in: .whitespaces)
+        let (cleanBody, date) = stripTrailingTimestamp(rawBody, fallbackDate: fallbackDate, dateKey: dateKey)
+        guard !cleanBody.isEmpty else { return nil }
+        return ParsedTask(text: cleanBody, isDone: isDone, timestamp: date)
+    }
+
+    private static func parsePlainBullet(_ trimmed: String) -> String? {
+        guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") else { return nil }
+        let body = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        return body.isEmpty ? nil : body
+    }
+
+    private struct ParsedNote {
+        let text: String
+        let timestamp: Date
+    }
+
+    private static func parseNoteBullet(_ trimmed: String, fallbackDate: Date, dateKey: String) -> ParsedNote? {
+        guard let bulletBody = parsePlainBullet(trimmed) else { return nil }
+        let pattern = "^`(\\d{2}:\\d{2})`\\s*(.*)$"
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: bulletBody, range: NSRange(bulletBody.startIndex..., in: bulletBody)),
+           let timeRange = Range(match.range(at: 1), in: bulletBody),
+           let textRange = Range(match.range(at: 2), in: bulletBody) {
+            let hhmm = String(bulletBody[timeRange])
+            let body = String(bulletBody[textRange]).trimmingCharacters(in: .whitespaces)
+            let ts = combineDate(dateKey: dateKey, hhmm: hhmm) ?? fallbackDate
+            return ParsedNote(text: body, timestamp: ts)
+        }
+        return ParsedNote(text: bulletBody, timestamp: fallbackDate)
+    }
+
+    private static func stripTrailingTimestamp(
+        _ body: String,
+        fallbackDate: Date,
+        dateKey: String
+    ) -> (String, Date) {
+        let pattern = "\\s+`(\\d{2}:\\d{2})`$"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+              let fullRange = Range(match.range, in: body),
+              let timeRange = Range(match.range(at: 1), in: body) else {
+            return (body, fallbackDate)
+        }
+        let hhmm = String(body[timeRange])
+        let clean = String(body[..<fullRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let ts = combineDate(dateKey: dateKey, hhmm: hhmm) ?? fallbackDate
+        return (clean, ts)
+    }
+
+    private static func combineDate(dateKey: String, hhmm: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: "\(dateKey) \(hhmm)")
+    }
+
+    private static func isPlaceholderLine(_ text: String) -> Bool {
+        text.hasPrefix("_") && text.hasSuffix("_") && text.count >= 4
+    }
+
+    private static func singleLine(_ text: String) -> String {
+        text.replacingOccurrences(of: "\n", with: " ")
+    }
+}
