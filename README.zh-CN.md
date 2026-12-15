@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://github.com/qizong007/today-dump/releases/latest">
-      <img src="https://img.shields.io/badge/下载-v0.1.0%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="下载 v0.1.0 DMG" />
+      <img src="https://img.shields.io/badge/下载-v0.1.1%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="下载 v0.1.1 DMG" />
     </a>
   </p>
 
@@ -97,7 +97,7 @@ type: today-dump
 
 ## 下载安装
 
-1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.0-macOS-arm64.dmg`**。
+1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.1-macOS-arm64.dmg`**。
 2. 打开 `.dmg`，将 **Today Dump.app** 拖入 **Applications**。
 3. 打开即可使用（已完成 Developer ID 正式签名与 Apple 官方公证）。
 
@@ -109,6 +109,7 @@ type: today-dump
 | :--- | :--- |
 | `⌥ Space` | 展开 / 收起面板（可在设置中更改） |
 | `Tab` / `⌘ T` | 切换 Todo / Note（「全部」分类下） |
+| `@` | 给 Todo / Big 3 设提醒时间（`↑↓←→` 选择，`↵` 确认） |
 | `↵` | 写入条目并追加至末尾 |
 | `⌘ 1` `⌘ 2` `⌘ 3` | 快速勾选 Big 3 第 1–3 项 |
 | `⌘ ,` | 打开偏好设置 |

@@ -48,17 +48,40 @@ struct InboxDrawerView: View {
     @State private var pendingDeleteResetTask: Task<Void, Never>? = nil
     @State private var lastAppendedInboxID: UUID? = nil
 
+    enum ReminderEditTarget: Equatable {
+        case big3(UUID)
+        case inbox(UUID)
+    }
+    @State private var editingReminder: ReminderEditTarget? = nil
+    @State private var reminderInputText: String = ""
+    @State private var reminderInputInvalid: Bool = false
+
+    enum MentionContext: Equatable {
+        case capture
+        case big3
+    }
+    @State private var pendingCaptureReminder: ReminderTime? = nil
+    @State private var pendingBig3Reminder: ReminderTime? = nil
+    @State private var manualCaptureMentionOpen: Bool = false
+    @State private var manualBig3MentionOpen: Bool = false
+    @State private var dismissedCaptureMentionText: String? = nil
+    @State private var dismissedBig3MentionText: String? = nil
+    @State private var mentionSelectedIndex: Int = 0
+    @State private var mentionUserNavigated: Bool = false
+
     enum FocusTarget: Hashable {
         case capture
         case newBig3
         case editBig3(UUID)
         case editInbox(UUID)
+        case reminderInput
     }
     @FocusState private var focusTarget: FocusTarget?
 
     private let accentGold = Color(red: 0.96, green: 0.76, blue: 0.42)
     private let doneGreen = Color(red: 0.20, green: 0.83, blue: 0.60)
     private let deleteRed = Color(red: 0.94, green: 0.32, blue: 0.30)
+    private let alertRed = Color(red: 1.0, green: 0.34, blue: 0.34)
     private let obsidianBlack = Color(red: 0.02, green: 0.02, blue: 0.025)
 
     private var t: L10n { store.l10n }
@@ -92,6 +115,48 @@ struct InboxDrawerView: View {
         }
     }
 
+    private var activeCaptureMentionMatch: ReminderMentionMatch? {
+        guard effectiveTodoMode, dismissedCaptureMentionText != captureText else { return nil }
+        return ReminderTime.activeMention(in: captureText)
+    }
+
+    private var activeBig3MentionMatch: ReminderMentionMatch? {
+        guard dismissedBig3MentionText != newBig3Text else { return nil }
+        return ReminderTime.activeMention(in: newBig3Text)
+    }
+
+    private var activeMentionContext: MentionContext? {
+        if focusTarget == .capture, effectiveTodoMode, (activeCaptureMentionMatch != nil || manualCaptureMentionOpen) {
+            return .capture
+        }
+        if focusTarget == .newBig3, (activeBig3MentionMatch != nil || manualBig3MentionOpen) {
+            return .big3
+        }
+        return nil
+    }
+
+    private var activeMentionMatch: ReminderMentionMatch? {
+        switch activeMentionContext {
+        case .capture: return activeCaptureMentionMatch
+        case .big3: return activeBig3MentionMatch
+        case nil: return nil
+        }
+    }
+
+    private var activeMentionSuggestions: [ReminderSuggestion] {
+        guard activeMentionContext != nil else { return [] }
+        return ReminderTime.suggestions(
+            forQuery: activeMentionMatch?.query ?? "",
+            now: store.currentNow(),
+            timeZone: store.activeTimeZone,
+            limit: 4
+        )
+    }
+
+    private var isMentionPopupVisible: Bool {
+        activeMentionContext != nil && !activeMentionSuggestions.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             morphingShell
@@ -99,16 +164,82 @@ struct InboxDrawerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: captureText) { _, newValue in
-            uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingCaptureReminder != nil
+            if dismissedCaptureMentionText != nil && dismissedCaptureMentionText != newValue {
+                dismissedCaptureMentionText = nil
+            }
+            if manualCaptureMentionOpen && ReminderTime.activeMention(in: newValue) != nil {
+                manualCaptureMentionOpen = false
+            }
+            mentionSelectedIndex = 0
+            mentionUserNavigated = false
+            syncMentionUIState()
+        }
+        .onChange(of: newBig3Text) { _, newValue in
+            if dismissedBig3MentionText != nil && dismissedBig3MentionText != newValue {
+                dismissedBig3MentionText = nil
+            }
+            if manualBig3MentionOpen && ReminderTime.activeMention(in: newValue) != nil {
+                manualBig3MentionOpen = false
+            }
+            mentionSelectedIndex = 0
+            mentionUserNavigated = false
+            syncMentionUIState()
+        }
+        .onChange(of: manualCaptureMentionOpen) { _, _ in
+            mentionSelectedIndex = 0
+            mentionUserNavigated = false
+            syncMentionUIState()
+        }
+        .onChange(of: manualBig3MentionOpen) { _, _ in
+            mentionSelectedIndex = 0
+            mentionUserNavigated = false
+            syncMentionUIState()
+        }
+        .onChange(of: isTodoMode) { _, _ in
+            if !effectiveTodoMode {
+                manualCaptureMentionOpen = false
+                pendingCaptureReminder = nil
+            }
+            syncMentionUIState()
+        }
+        .onChange(of: uiState.reminderMentionMoveTrigger.token) { _, _ in
+            let suggestions = activeMentionSuggestions
+            guard !suggestions.isEmpty else { return }
+            let count = suggestions.count
+            let current = min(max(0, mentionSelectedIndex), count - 1)
+            let cols = min(2, count)
+            let step: Int = switch uiState.reminderMentionMoveTrigger.direction {
+            case .left: -1
+            case .right: 1
+            case .up: -cols
+            case .down: cols
+            }
+            mentionSelectedIndex = (current + step + count) % count
+            mentionUserNavigated = true
+            syncMentionUIState()
+        }
+        .onChange(of: uiState.reminderMentionConfirmTrigger) { _, _ in
+            guard let ctx = activeMentionContext else { return }
+            let suggestions = activeMentionSuggestions
+            guard !suggestions.isEmpty else { return }
+            let clamped = min(max(0, mentionSelectedIndex), suggestions.count - 1)
+            applyMentionSuggestion(suggestions[clamped], context: ctx)
+        }
+        .onChange(of: uiState.reminderMentionDismissTrigger) { _, _ in
+            dismissActiveMention()
         }
         .onChange(of: isAddingBig3Inline) { _, _ in
-            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil || editingReminder != nil
         }
         .onChange(of: editingBig3ID) { _, _ in
-            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil || editingReminder != nil
         }
         .onChange(of: editingInboxID) { _, _ in
-            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil || editingReminder != nil
+        }
+        .onChange(of: editingReminder) { _, _ in
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil || editingReminder != nil
         }
         .onChange(of: uiState.dragEndTrigger) { _, _ in
             resetAllDragStates()
@@ -118,6 +249,9 @@ struct InboxDrawerView: View {
                 isAddingBig3Inline = false
                 editingBig3ID = nil
                 editingInboxID = nil
+                editingReminder = nil
+                reminderInputText = ""
+                reminderInputInvalid = false
                 newBig3Text = ""
             }
             focusTarget = .capture
@@ -130,6 +264,11 @@ struct InboxDrawerView: View {
         }
         .onChange(of: activeFilter) { _, _ in
             disarmDelete()
+            if !effectiveTodoMode {
+                manualCaptureMentionOpen = false
+                pendingCaptureReminder = nil
+            }
+            syncMentionUIState()
         }
         .onChange(of: uiState.showArchiveView) { _, _ in
             disarmDelete()
@@ -167,6 +306,21 @@ struct InboxDrawerView: View {
                 store.updateBig3(id: id, text: editingBig3Text)
                 editingBig3ID = nil
             }
+            if newValue != .capture {
+                manualCaptureMentionOpen = false
+            }
+            if newValue != .newBig3 {
+                manualBig3MentionOpen = false
+            }
+            syncMentionUIState()
+        }
+        .onChange(of: uiState.scrollToReminderTrigger.token) { _, _ in
+            if let inboxID = uiState.scrollToReminderTrigger.id {
+                if activeFilter == .note {
+                    activeFilter = .all
+                }
+                lastAppendedInboxID = inboxID
+            }
         }
         .onChange(of: uiState.isExpanded) { _, expanded in
             if !expanded {
@@ -180,6 +334,16 @@ struct InboxDrawerView: View {
                 focusTarget = nil
                 editingBig3ID = nil
                 editingInboxID = nil
+                editingReminder = nil
+                reminderInputText = ""
+                reminderInputInvalid = false
+                manualCaptureMentionOpen = false
+                manualBig3MentionOpen = false
+                dismissedCaptureMentionText = nil
+                dismissedBig3MentionText = nil
+                mentionUserNavigated = false
+                uiState.isReminderMentionOpen = false
+                uiState.shouldInterceptReturnForMention = false
                 isAddingBig3Inline = false
                 resetAllDragStates()
                 syncedArchiveItemIDs.removeAll()
@@ -193,17 +357,23 @@ struct InboxDrawerView: View {
     // MARK: - Unified Fluid Morphing Obsidian Shell
 
     private var morphingShell: some View {
+        let hasActiveReminder = store.primaryActiveReminder != nil
+        let isPopped = !uiState.isExpanded && uiState.isReminderPopped && hasActiveReminder
         let topEarRadius: CGFloat = uiState.isExpanded ? earWidth : 10
+        let bottomRadius: CGFloat = uiState.isExpanded ? 22 : (isPopped ? 15 : 11)
         let shape = DrawerSilhouetteShape(
             topCornerRadius: topEarRadius,
-            bottomCornerRadius: uiState.isExpanded ? 22 : 11
+            bottomCornerRadius: bottomRadius
         )
-        let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : uiState.compactWidth
+        let collapsedDisplayWidth = uiState.compactWidth + (isPopped ? uiState.reminderPopExtraWidth : 0)
+        let collapsedDisplayHeight = uiState.compactHeight + (isPopped ? uiState.reminderPopExtraHeight : 0)
+        let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : collapsedDisplayWidth
+        let headerHeight = uiState.isExpanded ? max(uiState.compactHeight, 34) : collapsedDisplayHeight
 
         return VStack(spacing: 0) {
             ZStack {
-                collapsedTopStrip(earInset: 10)
-                    .frame(width: uiState.compactWidth, height: uiState.compactHeight)
+                collapsedTopStrip(earInset: 10, isPopped: isPopped)
+                    .frame(width: collapsedDisplayWidth, height: collapsedDisplayHeight)
                     .opacity(uiState.isExpanded ? 0 : 1)
                     .animation(
                         uiState.isExpanded
@@ -225,7 +395,7 @@ struct InboxDrawerView: View {
                     )
                     .allowsHitTesting(uiState.isExpanded)
             }
-            .frame(width: targetWidth, height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
+            .frame(width: targetWidth, height: headerHeight)
             .clipped()
 
             if uiState.isExpanded {
@@ -262,16 +432,28 @@ struct InboxDrawerView: View {
             shape
                 .strokeBorder(
                     LinearGradient(
-                        colors: [
-                            Color.white.opacity(uiState.isExpanded ? 0.05 : (uiState.isHoveringTrigger ? 0.14 : 0.04)),
-                            Color.white.opacity(uiState.isExpanded ? 0.10 : 0.04),
-                            Color.white.opacity(uiState.isExpanded ? 0.06 : 0.04)
-                        ],
+                        colors: (!uiState.isExpanded && hasActiveReminder)
+                            ? [
+                                alertRed.opacity(isPopped ? 0.56 : 0.24),
+                                alertRed.opacity(isPopped ? 0.42 : 0.20),
+                                alertRed.opacity(isPopped ? 0.34 : 0.14)
+                            ]
+                            : [
+                                Color.white.opacity(uiState.isExpanded ? 0.05 : (uiState.isHoveringTrigger ? 0.14 : 0.04)),
+                                Color.white.opacity(uiState.isExpanded ? 0.10 : 0.04),
+                                Color.white.opacity(uiState.isExpanded ? 0.06 : 0.04)
+                            ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.6
+                    lineWidth: (!uiState.isExpanded && hasActiveReminder) ? (isPopped ? 1.0 : 0.7) : 0.6
                 )
+        )
+        .shadow(
+            color: isPopped ? alertRed.opacity(0.28) : .clear,
+            radius: isPopped ? 10 : 0,
+            x: 0,
+            y: isPopped ? 3 : 0
         )
         .overlay(alignment: .bottom) {
             if uiState.isExpanded, let message = store.transientMessage {
@@ -293,14 +475,67 @@ struct InboxDrawerView: View {
         .animation(.spring(response: 0.26, dampingFraction: 0.88), value: uiState.showArchiveView)
     }
 
-    // MARK: - Collapsed Ambient Top Strip (Shows focused task snippet when focusing, else "Today")
+    // MARK: - Collapsed Ambient Top Strip (Active Reminder overrides Focus / Dots in vivid red)
 
-    private func collapsedTopStrip(earInset: CGFloat) -> some View {
+    private func collapsedTopStrip(earInset: CGFloat, isPopped: Bool) -> some View {
         let safeHorizontalPadding = earInset + 12
+        let activeReminder = store.primaryActiveReminder
         let focusLabel = store.collapsedFocusLabel
 
         return HStack(spacing: 0) {
-            if uiState.hasCameraHousing {
+            if let activeReminder {
+                let reminderLabel = store.collapsedReminderLabel ?? activeReminder.text
+                let timeLabel = activeReminder.reminderTime.formatted
+
+                if uiState.hasCameraHousing {
+                    HStack(spacing: 4.5) {
+                        Circle()
+                            .fill(alertRed)
+                            .frame(width: isPopped ? 5.5 : 4.5, height: isPopped ? 5.5 : 4.5)
+                            .shadow(color: alertRed.opacity(0.9), radius: isPopped ? 4.5 : 2.5)
+                        Text(reminderLabel)
+                            .font(.system(size: isPopped ? 11.5 : 11, weight: .semibold))
+                            .foregroundStyle(alertRed)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Spacer()
+                        .frame(width: max(uiState.cameraHousingWidth, 140))
+
+                    HStack(spacing: 4) {
+                        Text(timeLabel)
+                            .font(.system(size: isPopped ? 11.5 : 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(alertRed)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    HStack(spacing: 4.5) {
+                        Circle()
+                            .fill(alertRed)
+                            .frame(width: isPopped ? 5.5 : 4.5, height: isPopped ? 5.5 : 4.5)
+                            .shadow(color: alertRed.opacity(0.9), radius: isPopped ? 4.5 : 2.5)
+                        Text(reminderLabel)
+                            .font(.system(size: isPopped ? 11.5 : 11, weight: .semibold))
+                            .foregroundStyle(alertRed)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    Text(timeLabel)
+                        .font(.system(size: isPopped ? 11.5 : 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(alertRed)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            } else if uiState.hasCameraHousing {
                 HStack(spacing: 5) {
                     if let focusLabel {
                         Text(focusLabel)
@@ -611,237 +846,388 @@ struct InboxDrawerView: View {
     }
 
     private func big3QuickAddRow(placeholder: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 10))
-                .foregroundStyle(accentGold.opacity(0.55))
-                .frame(width: 14)
+        let inlinePreview = CaptureParser.detectReminderPreview(newBig3Text, isTodo: true)
+        let displayedReminder = inlinePreview ?? pendingBig3Reminder
+        let showBig3Mention = activeMentionContext == .big3 && !activeMentionSuggestions.isEmpty
 
-            TextField(
-                "",
-                text: $newBig3Text,
-                prompt: Text(placeholder).foregroundStyle(Color.white.opacity(0.28))
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12.5))
-            .foregroundStyle(Color.white.opacity(0.92))
-            .focused($focusTarget, equals: .newBig3)
-            .onSubmit {
-                if store.addBig3(text: newBig3Text) {
-                    newBig3Text = ""
-                    isAddingBig3Inline = false
-                    focusTarget = .capture
+        return VStack(spacing: 5) {
+            HStack(spacing: 9) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(accentGold.opacity(0.55))
+                    .frame(width: 14)
+
+                TextField(
+                    "",
+                    text: $newBig3Text,
+                    prompt: Text(placeholder).foregroundStyle(Color.white.opacity(0.28))
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .focused($focusTarget, equals: .newBig3)
+                .onSubmit {
+                    if store.addBig3(text: newBig3Text, reminderTime: pendingBig3Reminder) {
+                        newBig3Text = ""
+                        pendingBig3Reminder = nil
+                        manualBig3MentionOpen = false
+                        dismissedBig3MentionText = nil
+                        isAddingBig3Inline = false
+                        focusTarget = .capture
+                    }
+                }
+
+                if let displayedReminder {
+                    if inlinePreview == nil {
+                        pendingReminderChip(displayedReminder) {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                pendingBig3Reminder = nil
+                            }
+                        }
+                    } else {
+                        reminderSyntaxPreviewPill(displayedReminder)
+                    }
+                } else {
+                    Button {
+                        focusTarget = .newBig3
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                            manualBig3MentionOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "alarm")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(manualBig3MentionOpen ? alertRed : Color.white.opacity(0.32))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.setReminderHelp)
                 }
             }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.035))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            focusTarget == .newBig3 ? accentGold.opacity(0.42) : Color.white.opacity(0.08),
-                            lineWidth: 0.6
-                        )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(0.035))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                focusTarget == .newBig3 ? accentGold.opacity(0.42) : Color.white.opacity(0.08),
+                                lineWidth: 0.6
+                            )
+                    )
+            )
+
+            if showBig3Mention {
+                reminderMentionPopup(
+                    suggestions: activeMentionSuggestions,
+                    selectedIndex: mentionSelectedIndex,
+                    onPick: { suggestion in
+                        applyMentionSuggestion(suggestion, context: .big3)
+                    },
+                    onDismiss: {
+                        dismissActiveMention()
+                    }
                 )
-        )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
     }
 
     private func big3ItemRow(item: Big3Item, index: Int) -> some View {
         let isHovered = hoveringBig3ID == item.id
         let isBeingDragged = draggingBig3ID == item.id
         let isConfirmingDelete = pendingDelete == .big3(item.id)
+        let isEditingReminder = editingReminder == .big3(item.id)
+        let isDue = store.isReminderDue(big3ID: item.id)
+        let isReminderDismissed = store.isReminderDismissed(big3: item)
 
-        return HStack(spacing: 6) {
-            Text("0\(index + 1)")
-                .font(.system(size: 10, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(accentGold.opacity(0.52))
-                .frame(width: 16, height: 22)
+        return VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("0\(index + 1)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(isDue ? alertRed.opacity(0.88) : accentGold.opacity(0.52))
+                    .frame(width: 16, height: 22)
 
-            // Solid 24x24 hit target isolated from drag gestures so clicks always fire immediately
-            Button {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
-                    let completed = store.toggleBig3(id: item.id)
-                    if completed { performCompletionFeedback() }
-                }
-            } label: {
-                ZStack {
-                    Color.white.opacity(0.001)
-                    Circle()
-                        .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
-                        .overlay(
-                            Circle()
-                                .strokeBorder(
-                                    item.isDone ? doneGreen : accentGold.opacity(0.70),
-                                    lineWidth: 1.5
-                                )
-                        )
-                        .frame(width: 16, height: 16)
-
-                    if item.isDone {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Color.black)
+                // Solid 24x24 hit target isolated from drag gestures so clicks always fire immediately
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                        if isEditingReminder { closeReminderEditor() }
+                        let completed = store.toggleBig3(id: item.id)
+                        if completed { performCompletionFeedback() }
                     }
-                }
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                } label: {
+                    ZStack {
+                        Color.white.opacity(0.001)
+                        Circle()
+                            .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        item.isDone ? doneGreen : (isDue ? alertRed.opacity(0.88) : accentGold.opacity(0.70)),
+                                        lineWidth: 1.5
+                                    )
+                            )
+                            .frame(width: 16, height: 16)
 
-            if editingBig3ID == item.id {
-                TextField("", text: $editingBig3Text)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.white.opacity(0.94))
-                    .focused($focusTarget, equals: .editBig3(item.id))
-                    .onSubmit {
-                        store.updateBig3(id: item.id, text: editingBig3Text)
-                        editingBig3ID = nil
-                        focusTarget = .capture
-                    }
-            } else {
-                Text(item.text)
-                    .font(.system(size: 13, weight: item.isFocused && !item.isDone ? .medium : .regular))
-                    .foregroundStyle(
-                        item.isDone
-                            ? Color.white.opacity(0.32)
-                            : (item.isFocused ? accentGold : Color.white.opacity(0.93))
-                    )
-                    .strikethrough(item.isDone, color: Color.white.opacity(0.28))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        disarmDelete()
-                        editingBig3Text = item.text
-                        editingBig3ID = item.id
-                        focusTarget = .editBig3(item.id)
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 5, coordinateSpace: .named("big3List"))
-                            .onChanged { value in
-                                handleBig3DragChanged(itemID: item.id, value: value)
-                            }
-                            .onEnded { _ in
-                                handleBig3DragEnded()
-                            }
-                    )
-            }
-
-            if editingBig3ID != item.id {
-                if isConfirmingDelete {
-                    inlineDeleteConfirmation(
-                        confirmLabel: t.confirmDeleteButton,
-                        onConfirm: {
-                            disarmDelete()
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.removeBig3(id: item.id)
-                            }
-                        },
-                        onCancel: {
-                            disarmDelete()
+                        if item.isDone {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.black)
                         }
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-                } else if isHovered && draggingBig3ID == nil {
-                    HStack(spacing: 3) {
-                        if !item.isDone {
+                    }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if editingBig3ID == item.id {
+                    TextField("", text: $editingBig3Text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.94))
+                        .focused($focusTarget, equals: .editBig3(item.id))
+                        .onSubmit {
+                            store.updateBig3(id: item.id, text: editingBig3Text)
+                            editingBig3ID = nil
+                            focusTarget = .capture
+                        }
+                } else {
+                    Text(item.text)
+                        .font(.system(size: 13, weight: (isDue || (item.isFocused && !item.isDone)) ? .medium : .regular))
+                        .foregroundStyle(
+                            item.isDone
+                                ? Color.white.opacity(0.32)
+                                : (isDue ? Color.white.opacity(0.97) : (item.isFocused ? accentGold : Color.white.opacity(0.93)))
+                        )
+                        .strikethrough(item.isDone, color: Color.white.opacity(0.28))
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            disarmDelete()
+                            closeReminderEditor()
+                            editingBig3Text = item.text
+                            editingBig3ID = item.id
+                            focusTarget = .editBig3(item.id)
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 5, coordinateSpace: .named("big3List"))
+                                .onChanged { value in
+                                    handleBig3DragChanged(itemID: item.id, value: value)
+                                }
+                                .onEnded { _ in
+                                    handleBig3DragEnded()
+                                }
+                        )
+                }
+
+                if editingBig3ID != item.id {
+                    if isConfirmingDelete {
+                        inlineDeleteConfirmation(
+                            confirmLabel: t.confirmDeleteButton,
+                            onConfirm: {
+                                disarmDelete()
+                                if isEditingReminder { closeReminderEditor() }
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    store.removeBig3(id: item.id)
+                                }
+                            },
+                            onCancel: {
+                                disarmDelete()
+                            }
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+                    } else if isHovered && draggingBig3ID == nil {
+                        HStack(spacing: 3) {
+                            if !item.isDone {
+                                if isDue {
+                                    Button {
+                                        withAnimation(.easeOut(duration: 0.18)) {
+                                            store.dismissReminder(big3ID: item.id)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "bell.slash.fill")
+                                                .font(.system(size: 9, weight: .semibold))
+                                            Text(t.dismissReminderButton)
+                                                .font(.system(size: 10, weight: .semibold))
+                                        }
+                                        .foregroundStyle(alertRed)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2.5)
+                                        .background(RoundedRectangle(cornerRadius: 5).fill(alertRed.opacity(0.18)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(t.dismissReminderHelp)
+                                }
+
+                                Button {
+                                    toggleReminderEditor(for: .big3(item.id), currentTime: item.reminderTime)
+                                } label: {
+                                    Image(systemName: item.reminderTime != nil ? "alarm.fill" : "clock")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(
+                                            isDue
+                                                ? alertRed
+                                                : (item.reminderTime != nil ? alertRed.opacity(0.82) : Color.white.opacity(0.58))
+                                        )
+                                        .frame(width: 22, height: 20)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 5)
+                                                .fill(
+                                                    (isEditingReminder || item.reminderTime != nil)
+                                                        ? alertRed.opacity(0.16)
+                                                        : Color.white.opacity(0.08)
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(item.reminderTime != nil ? t.editReminderHelp : t.setReminderHelp)
+
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                                        _ = store.toggleBig3Focus(id: item.id)
+                                    }
+                                } label: {
+                                    Image(systemName: item.isFocused ? "sun.max.fill" : "scope")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(item.isFocused ? accentGold : Color.white.opacity(0.58))
+                                        .frame(width: 22, height: 20)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 5)
+                                                .fill(item.isFocused ? accentGold.opacity(0.18) : Color.white.opacity(0.08))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(item.isFocused ? t.cancelFocusHelp : t.focusOnItemHelp)
+                            }
+
                             Button {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
-                                    _ = store.toggleBig3Focus(id: item.id)
+                                if isEditingReminder { closeReminderEditor() }
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                    store.unpinBig3ToInbox(id: item.id)
                                 }
                             } label: {
-                                Image(systemName: item.isFocused ? "sun.max.fill" : "scope")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(item.isFocused ? accentGold : Color.white.opacity(0.58))
+                                Image(systemName: "pin.slash")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Color.white.opacity(0.55))
                                     .frame(width: 22, height: 20)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5)
-                                            .fill(item.isFocused ? accentGold.opacity(0.18) : Color.white.opacity(0.08))
-                                    )
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
                             }
                             .buttonStyle(.plain)
-                            .help(item.isFocused ? t.cancelFocusHelp : t.focusOnItemHelp)
-                        }
+                            .help(t.unpinToInboxHelp)
 
-                        Button {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-                                store.unpinBig3ToInbox(id: item.id)
+                            Button {
+                                armDelete(.big3(item.id))
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.42))
+                                    .frame(width: 20, height: 20)
                             }
-                        } label: {
-                            Image(systemName: "pin.slash")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Color.white.opacity(0.55))
-                                .frame(width: 22, height: 20)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
+                            .buttonStyle(.plain)
+                            .help(t.removeHelp)
                         }
-                        .buttonStyle(.plain)
-                        .help(t.unpinToInboxHelp)
-
-                        Button {
-                            armDelete(.big3(item.id))
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.42))
-                                .frame(width: 20, height: 20)
+                        .transition(.opacity)
+                    } else if !item.isDone && isDue, let reminder = item.reminderTime {
+                        dueReminderBadge(
+                            time: reminder,
+                            onEdit: { toggleReminderEditor(for: .big3(item.id), currentTime: reminder) },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    store.dismissReminder(big3ID: item.id)
+                                }
+                            }
+                        )
+                        .transition(.opacity)
+                    } else if !item.isDone, let reminder = item.reminderTime {
+                        HStack(spacing: 5) {
+                            if item.isFocused {
+                                Circle()
+                                    .fill(accentGold)
+                                    .frame(width: 5.5, height: 5.5)
+                                    .shadow(color: accentGold.opacity(0.85), radius: 3.5)
+                            }
+                            scheduledReminderPill(
+                                time: reminder,
+                                isDismissed: isReminderDismissed,
+                                onTap: { toggleReminderEditor(for: .big3(item.id), currentTime: reminder) }
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .help(t.removeHelp)
+                        .transition(.opacity)
+                    } else if item.isFocused && !item.isDone {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(accentGold)
+                                .frame(width: 5.5, height: 5.5)
+                                .shadow(color: accentGold.opacity(0.85), radius: 3.5)
+                            Text(t.inFocusBadge)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(accentGold.opacity(0.92))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(accentGold.opacity(0.12)))
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
-                } else if item.isFocused && !item.isDone {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(accentGold)
-                            .frame(width: 5.5, height: 5.5)
-                            .shadow(color: accentGold.opacity(0.85), radius: 3.5)
-                        Text(t.inFocusBadge)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(accentGold.opacity(0.92))
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(accentGold.opacity(0.12)))
-                    .transition(.opacity)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        isBeingDragged
+                            ? Color(red: 0.11, green: 0.12, blue: 0.145)
+                            : (isConfirmingDelete
+                                ? deleteRed.opacity(0.09)
+                                : (isDue
+                                    ? alertRed.opacity(isHovered ? 0.14 : 0.10)
+                                    : (item.isFocused && !item.isDone
+                                        ? accentGold.opacity(isHovered ? 0.11 : 0.08)
+                                        : Color.white.opacity(isHovered ? 0.075 : 0.045))))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                isBeingDragged
+                                    ? accentGold.opacity(0.55)
+                                    : (isConfirmingDelete
+                                        ? deleteRed.opacity(0.42)
+                                        : (isDue
+                                            ? alertRed.opacity(0.50)
+                                            : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045)))),
+                                lineWidth: (isBeingDragged || isConfirmingDelete || isDue || (item.isFocused && !item.isDone)) ? 0.9 : 0.5
+                            )
+                    )
+            )
+            .onHover { hovering in
+                hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
+            }
+
+            if isEditingReminder {
+                inlineReminderEditor(
+                    currentTime: item.reminderTime,
+                    onSave: { newTime in
+                        store.setBig3Reminder(id: item.id, time: newTime)
+                        closeReminderEditor()
+                    },
+                    onClear: {
+                        store.setBig3Reminder(id: item.id, time: nil)
+                        closeReminderEditor()
+                    },
+                    onCancel: {
+                        closeReminderEditor()
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    isBeingDragged
-                        ? Color(red: 0.11, green: 0.12, blue: 0.145)
-                        : (isConfirmingDelete
-                            ? deleteRed.opacity(0.09)
-                            : (item.isFocused && !item.isDone
-                                ? accentGold.opacity(isHovered ? 0.11 : 0.08)
-                                : Color.white.opacity(isHovered ? 0.075 : 0.045)))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            isBeingDragged
-                                ? accentGold.opacity(0.55)
-                                : (isConfirmingDelete
-                                    ? deleteRed.opacity(0.42)
-                                    : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045))),
-                            lineWidth: (isBeingDragged || isConfirmingDelete || (item.isFocused && !item.isDone)) ? 0.9 : 0.5
-                        )
-                )
-        )
         .scaleEffect(isBeingDragged ? 1.015 : 1.0)
         .offset(y: isBeingDragged ? (big3DragTranslationY - big3DragAccumulatedStepY) : 0)
         .zIndex(isBeingDragged ? 100 : 0)
-        .onHover { hovering in
-            hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
-        }
     }
 
     // MARK: - Section 2: Unified Inbox (Stream above, Capture Dock anchored at bottom)
@@ -925,7 +1311,25 @@ struct InboxDrawerView: View {
                 }
             }
 
+            // @ reminder mention popup right above the capture input dock
+            if activeMentionContext == .capture && !activeMentionSuggestions.isEmpty {
+                reminderMentionPopup(
+                    suggestions: activeMentionSuggestions,
+                    selectedIndex: mentionSelectedIndex,
+                    onPick: { suggestion in
+                        applyMentionSuggestion(suggestion, context: .capture)
+                    },
+                    onDismiss: {
+                        dismissActiveMention()
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
             // Capture input dock anchored cleanly at the bottom
+            let inlineCapturePreview = CaptureParser.detectReminderPreview(captureText, isTodo: effectiveTodoMode)
+            let displayedCaptureReminder = effectiveTodoMode ? (inlineCapturePreview ?? pendingCaptureReminder) : nil
+
             HStack(spacing: 8) {
                 let modeBadge = Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
                     .font(.system(size: 10, weight: .semibold))
@@ -968,6 +1372,34 @@ struct InboxDrawerView: View {
                 .onSubmit {
                     submitCapture()
                 }
+
+                if let displayedCaptureReminder {
+                    if inlineCapturePreview == nil {
+                        pendingReminderChip(displayedCaptureReminder) {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                pendingCaptureReminder = nil
+                                uiState.hasActiveDraftText = !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            }
+                        }
+                    } else {
+                        reminderSyntaxPreviewPill(displayedCaptureReminder)
+                    }
+                } else if effectiveTodoMode {
+                    Button {
+                        focusTarget = .capture
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                            manualCaptureMentionOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "alarm")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(manualCaptureMentionOpen ? alertRed : Color.white.opacity(0.30))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.setReminderHelp)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -977,7 +1409,9 @@ struct InboxDrawerView: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
-                                Color.white.opacity(focusTarget == .capture ? 0.22 : 0.085),
+                                (activeMentionContext == .capture && !activeMentionSuggestions.isEmpty)
+                                    ? alertRed.opacity(0.36)
+                                    : Color.white.opacity(focusTarget == .capture ? 0.22 : 0.085),
                                 lineWidth: 0.6
                             )
                     )
@@ -999,190 +1433,294 @@ struct InboxDrawerView: View {
         let isEditing = editingInboxID == item.id
         let isBeingDragged = draggingInboxID == item.id
         let isConfirmingDelete = pendingDelete == .inbox(item.id)
+        let isEditingReminder = editingReminder == .inbox(item.id)
+        let isDue = item.kind == .todo && store.isReminderDue(inboxID: item.id)
+        let isReminderDismissed = item.kind == .todo && store.isReminderDismissed(inbox: item)
 
-        return HStack(alignment: .top, spacing: 9) {
-            if item.kind == .todo {
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
-                        store.toggleInboxTodo(item.id)
-                    }
-                } label: {
-                    ZStack {
-                        Color.white.opacity(0.001)
-                        Circle()
-                            .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(
-                                        item.isDone ? doneGreen : Color.white.opacity(0.42),
-                                        lineWidth: 1.4
-                                    )
-                            )
-                            .frame(width: 15, height: 15)
-
-                        if item.isDone {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(Color.black)
-                        }
-                    }
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, -1)
-            } else {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.white.opacity(0.22))
-                    .frame(width: 2.5, height: 13)
-                    .frame(width: 22, height: 20)
-            }
-
-            if isEditing {
-                TextField("", text: $editingInboxText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .lineLimit(1...5)
-                    .focused($focusTarget, equals: .editInbox(item.id))
-                    .onSubmit {
-                        store.updateInboxText(item.id, text: editingInboxText)
-                        editingInboxID = nil
-                        focusTarget = .capture
-                    }
-            } else {
-                Text(item.text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.88))
-                    .strikethrough(item.isDone, color: Color.white.opacity(0.26))
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        disarmDelete()
-                        editingInboxText = item.text
-                        editingInboxID = item.id
-                        focusTarget = .editInbox(item.id)
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 5, coordinateSpace: .named("inboxList"))
-                            .onChanged { value in
-                                handleInboxDragChanged(itemID: item.id, value: value)
-                            }
-                            .onEnded { _ in
-                                handleInboxDragEnded()
-                            }
-                    )
-            }
-
-            if !isEditing && isConfirmingDelete {
-                inlineDeleteConfirmation(
-                    confirmLabel: t.confirmDeleteButton,
-                    onConfirm: {
-                        disarmDelete()
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            store.deleteInboxItem(item.id)
-                        }
-                    },
-                    onCancel: {
-                        disarmDelete()
-                    }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-            } else if isHovered && !isEditing && draggingInboxID == nil {
-                HStack(spacing: 3) {
+        return VStack(spacing: 4) {
+            HStack(alignment: .top, spacing: 9) {
+                if item.kind == .todo {
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            _ = store.pinInboxItemToBig3(item.id)
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                            if isEditingReminder { closeReminderEditor() }
+                            store.toggleInboxTodo(item.id)
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5))
-                            Text("Big 3")
-                                .font(.system(size: 10, weight: .semibold))
+                        ZStack {
+                            Color.white.opacity(0.001)
+                            Circle()
+                                .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            item.isDone ? doneGreen : (isDue ? alertRed.opacity(0.88) : Color.white.opacity(0.42)),
+                                            lineWidth: 1.4
+                                        )
+                                )
+                                .frame(width: 15, height: 15)
+
+                            if item.isDone {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color.black)
+                            }
                         }
-                        .foregroundStyle(accentGold)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(t.pinToBig3Help)
+                    .padding(.top, -1)
+                } else {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white.opacity(0.22))
+                        .frame(width: 2.5, height: 13)
+                        .frame(width: 22, height: 20)
+                }
 
-                    if item.kind == .note {
+                if isEditing {
+                    TextField("", text: $editingInboxText, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .lineLimit(1...5)
+                        .focused($focusTarget, equals: .editInbox(item.id))
+                        .onSubmit {
+                            store.updateInboxText(item.id, text: editingInboxText)
+                            editingInboxID = nil
+                            focusTarget = .capture
+                        }
+                } else {
+                    Text(item.text)
+                        .font(.system(size: 13, weight: isDue ? .medium : .regular))
+                        .foregroundStyle(
+                            item.isDone
+                                ? Color.white.opacity(0.32)
+                                : (isDue ? Color.white.opacity(0.97) : Color.white.opacity(0.88))
+                        )
+                        .strikethrough(item.isDone, color: Color.white.opacity(0.26))
+                        .lineSpacing(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            disarmDelete()
+                            closeReminderEditor()
+                            editingInboxText = item.text
+                            editingInboxID = item.id
+                            focusTarget = .editInbox(item.id)
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 5, coordinateSpace: .named("inboxList"))
+                                .onChanged { value in
+                                    handleInboxDragChanged(itemID: item.id, value: value)
+                                }
+                                .onEnded { _ in
+                                    handleInboxDragEnded()
+                                }
+                        )
+                }
+
+                if !isEditing && isConfirmingDelete {
+                    inlineDeleteConfirmation(
+                        confirmLabel: t.confirmDeleteButton,
+                        onConfirm: {
+                            disarmDelete()
+                            if isEditingReminder { closeReminderEditor() }
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                store.deleteInboxItem(item.id)
+                            }
+                        },
+                        onCancel: {
+                            disarmDelete()
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+                } else if isHovered && !isEditing && draggingInboxID == nil {
+                    HStack(spacing: 3) {
+                        if item.kind == .todo && !item.isDone {
+                            if isDue {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        store.dismissReminder(inboxID: item.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "bell.slash.fill")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                        Text(t.dismissReminderButton)
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .foregroundStyle(alertRed)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(alertRed.opacity(0.18)))
+                                }
+                                .buttonStyle(.plain)
+                                .help(t.dismissReminderHelp)
+                            }
+
+                            Button {
+                                toggleReminderEditor(for: .inbox(item.id), currentTime: item.reminderTime)
+                            } label: {
+                                Image(systemName: item.reminderTime != nil ? "alarm.fill" : "clock")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(
+                                        isDue
+                                            ? alertRed
+                                            : (item.reminderTime != nil ? alertRed.opacity(0.82) : Color.white.opacity(0.55))
+                                    )
+                                    .frame(width: 20, height: 18)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(
+                                                (isEditingReminder || item.reminderTime != nil)
+                                                    ? alertRed.opacity(0.16)
+                                                    : Color.white.opacity(0.08)
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(item.reminderTime != nil ? t.editReminderHelp : t.setReminderHelp)
+                        }
+
                         Button {
-                            store.convertNoteToTodo(item.id)
+                            if isEditingReminder { closeReminderEditor() }
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                _ = store.pinInboxItemToBig3(item.id)
+                            }
                         } label: {
-                            Text(t.toTodoAction)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.62))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
+                            HStack(spacing: 3) {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 8.5))
+                                Text("Big 3")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(accentGold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
-                    }
+                        .help(t.pinToBig3Help)
 
-                    Button {
-                        disarmDelete()
-                        editingInboxText = item.text
-                        editingInboxID = item.id
-                        focusTarget = .editInbox(item.id)
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help(t.editHelp)
+                        if item.kind == .note {
+                            Button {
+                                store.convertNoteToTodo(item.id)
+                            } label: {
+                                Text(t.toTodoAction)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.62))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
+                        }
 
-                    Button {
-                        armDelete(.inbox(item.id))
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.42))
-                            .frame(width: 18, height: 18)
+                        Button {
+                            disarmDelete()
+                            closeReminderEditor()
+                            editingInboxText = item.text
+                            editingInboxID = item.id
+                            focusTarget = .editInbox(item.id)
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help(t.editHelp)
+
+                        Button {
+                            armDelete(.inbox(item.id))
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.42))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .help(t.deleteHelp)
                     }
-                    .buttonStyle(.plain)
-                    .help(t.deleteHelp)
-                }
-            } else if !isEditing {
-                Text(DateKeyFormatter.timeString(for: item.createdAt, timeZone: store.activeTimeZone))
-                    .font(.system(size: 10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.26))
-                    .padding(.top, 2)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6.5)
-        .background {
-            let bgOpacity: Double = isHovered || isEditing ? 0.055 : 0.0
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(
-                    isBeingDragged
-                        ? Color(red: 0.11, green: 0.12, blue: 0.145)
-                        : (isConfirmingDelete ? deleteRed.opacity(0.08) : Color(white: 1.0, opacity: bgOpacity))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            isBeingDragged
-                                ? Color.white.opacity(0.26)
-                                : (isConfirmingDelete ? deleteRed.opacity(0.40) : (isEditing ? Color.white.opacity(0.18) : Color.clear)),
-                            lineWidth: (isBeingDragged || isConfirmingDelete) ? 0.8 : 0.6
+                } else if !isEditing {
+                    if item.kind == .todo, !item.isDone, isDue, let reminder = item.reminderTime {
+                        dueReminderBadge(
+                            time: reminder,
+                            onEdit: { toggleReminderEditor(for: .inbox(item.id), currentTime: reminder) },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    store.dismissReminder(inboxID: item.id)
+                                }
+                            }
                         )
+                    } else if item.kind == .todo, !item.isDone, let reminder = item.reminderTime {
+                        scheduledReminderPill(
+                            time: reminder,
+                            isDismissed: isReminderDismissed,
+                            onTap: { toggleReminderEditor(for: .inbox(item.id), currentTime: reminder) }
+                        )
+                    } else {
+                        Text(DateKeyFormatter.timeString(for: item.createdAt, timeZone: store.activeTimeZone))
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.26))
+                            .padding(.top, 2)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6.5)
+            .background {
+                let bgOpacity: Double = isHovered || isEditing ? 0.055 : 0.0
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isBeingDragged
+                            ? Color(red: 0.11, green: 0.12, blue: 0.145)
+                            : (isConfirmingDelete
+                                ? deleteRed.opacity(0.08)
+                                : (isDue
+                                    ? alertRed.opacity(isHovered ? 0.14 : 0.10)
+                                    : Color(white: 1.0, opacity: bgOpacity)))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                isBeingDragged
+                                    ? Color.white.opacity(0.26)
+                                    : (isConfirmingDelete
+                                        ? deleteRed.opacity(0.40)
+                                        : (isDue
+                                            ? alertRed.opacity(0.48)
+                                            : (isEditing ? Color.white.opacity(0.18) : Color.clear))),
+                                lineWidth: (isBeingDragged || isConfirmingDelete || isDue) ? 0.85 : 0.6
+                            )
+                    )
+            }
+            .onHover { hovering in
+                hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
+            }
+
+            if isEditingReminder && item.kind == .todo {
+                inlineReminderEditor(
+                    currentTime: item.reminderTime,
+                    onSave: { newTime in
+                        store.setInboxReminder(id: item.id, time: newTime)
+                        closeReminderEditor()
+                    },
+                    onClear: {
+                        store.setInboxReminder(id: item.id, time: nil)
+                        closeReminderEditor()
+                    },
+                    onCancel: {
+                        closeReminderEditor()
+                    }
                 )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .scaleEffect(isBeingDragged ? 1.015 : 1.0)
         .offset(y: isBeingDragged ? (inboxDragTranslationY - inboxDragAccumulatedStepY) : 0)
         .zIndex(isBeingDragged ? 100 : 0)
-        .onHover { hovering in
-            hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
-        }
     }
 
     // MARK: - Inline 2-Level Archive View (Past Days List -> Day Detail + Cherry-Pick Sync to Today)
@@ -1588,6 +2126,245 @@ struct InboxDrawerView: View {
 
     // MARK: - Actions & Tactile Feedback
 
+    private func reminderSyntaxPreviewPill(_ time: ReminderTime) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "alarm.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+            Text(time.formatted)
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+        }
+        .foregroundStyle(alertRed.opacity(0.92))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(Capsule().fill(alertRed.opacity(0.15)))
+        .fixedSize()
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+    }
+
+    private func scheduledReminderPill(
+        time: ReminderTime,
+        isDismissed: Bool,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: 3) {
+                Image(systemName: isDismissed ? "bell.slash" : "clock")
+                    .font(.system(size: 8.5, weight: .medium))
+                Text(time.formatted)
+                    .font(.system(size: 10, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(isDismissed ? Color.white.opacity(0.30) : alertRed.opacity(0.82))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule()
+                    .fill(isDismissed ? Color.white.opacity(0.05) : alertRed.opacity(0.11))
+            )
+        }
+        .buttonStyle(.plain)
+        .help(t.editReminderHelp)
+    }
+
+    private func dueReminderBadge(
+        time: ReminderTime,
+        onEdit: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 3) {
+            Button(action: onEdit) {
+                HStack(spacing: 3.5) {
+                    Circle()
+                        .fill(alertRed)
+                        .frame(width: 5, height: 5)
+                        .shadow(color: alertRed.opacity(0.9), radius: 3)
+                    Text(time.formatted)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(alertRed)
+                }
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(alertRed.opacity(0.18))
+                        .overlay(Capsule().strokeBorder(alertRed.opacity(0.35), lineWidth: 0.5))
+                )
+            }
+            .buttonStyle(.plain)
+            .help(t.editReminderHelp)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(alertRed.opacity(0.9))
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(alertRed.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+            .help(t.dismissReminderHelp)
+        }
+    }
+
+    private func inlineReminderEditor(
+        currentTime: ReminderTime?,
+        onSave: @escaping (ReminderTime) -> Void,
+        onClear: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) -> some View {
+        let parsedCandidate = ReminderTime.parseInput(reminderInputText)
+        let presets: [(label: String, minutes: Int)] = [
+            ("+15m", 15),
+            ("+30m", 30),
+            ("+1h", 60)
+        ]
+
+        return HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "alarm")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(alertRed.opacity(0.85))
+
+                TextField(
+                    "",
+                    text: $reminderInputText,
+                    prompt: Text(t.reminderInputPlaceholder).foregroundStyle(Color.white.opacity(0.28))
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.94))
+                .frame(width: 82)
+                .focused($focusTarget, equals: .reminderInput)
+                .onChange(of: reminderInputText) { _, _ in
+                    if reminderInputInvalid { reminderInputInvalid = false }
+                }
+                .onSubmit {
+                    if let parsed = ReminderTime.parseInput(reminderInputText) {
+                        onSave(parsed)
+                    } else {
+                        reminderInputInvalid = true
+                        store.showMessage(t.reminderInvalidInput)
+                    }
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                reminderInputInvalid ? alertRed.opacity(0.8) : Color.white.opacity(0.14),
+                                lineWidth: 0.7
+                            )
+                    )
+            )
+
+            HStack(spacing: 3) {
+                ForEach(presets, id: \.minutes) { preset in
+                    Button(preset.label) {
+                        let target = ReminderTime.adding(
+                            minutes: preset.minutes,
+                            to: store.currentNow(),
+                            timeZone: store.activeTimeZone
+                        )
+                        onSave(target)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                    )
+                }
+            }
+
+            Spacer(minLength: 2)
+
+            Button(t.saveReminderButton) {
+                if let parsed = parsedCandidate {
+                    onSave(parsed)
+                } else {
+                    reminderInputInvalid = true
+                    store.showMessage(t.reminderInvalidInput)
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(parsedCandidate != nil ? Color.white : Color.white.opacity(0.36))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(parsedCandidate != nil ? alertRed.opacity(0.82) : Color.white.opacity(0.07))
+            )
+
+            if currentTime != nil {
+                Button(t.clearReminderButton) {
+                    onClear()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.55))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3.5)
+            }
+
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.42))
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.085, blue: 0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(alertRed.opacity(0.24), lineWidth: 0.6)
+                )
+        )
+    }
+
+    private func toggleReminderEditor(for target: ReminderEditTarget, currentTime: ReminderTime?) {
+        disarmDelete()
+        if editingReminder == target {
+            closeReminderEditor()
+            return
+        }
+        editingBig3ID = nil
+        editingInboxID = nil
+        reminderInputInvalid = false
+        reminderInputText = currentTime?.formatted
+            ?? ReminderTime.adding(minutes: 15, to: store.currentNow(), timeZone: store.activeTimeZone).formatted
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            editingReminder = target
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            focusTarget = .reminderInput
+        }
+    }
+
+    private func closeReminderEditor() {
+        withAnimation(.easeOut(duration: 0.14)) {
+            editingReminder = nil
+            reminderInputText = ""
+            reminderInputInvalid = false
+        }
+        focusTarget = .capture
+    }
+
     /// Two-step inline delete confirmation positioned so Cancel occupies the original right-edge click target
     /// (preventing accidental double-click deletions) while Confirm sits distinctly to its left in crimson.
     private func inlineDeleteConfirmation(
@@ -1788,10 +2565,203 @@ struct InboxDrawerView: View {
         inboxDidReorderDuringDrag = false
     }
 
+    private func pendingReminderChip(_ time: ReminderTime, onClear: @escaping () -> Void) -> some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: "alarm.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(alertRed)
+            Text(time.formatted)
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(alertRed)
+            Button(action: onClear) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(alertRed.opacity(0.75))
+                    .frame(width: 13, height: 13)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(t.clearReminderButton)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 4)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(alertRed.opacity(0.16))
+                .overlay(Capsule().strokeBorder(alertRed.opacity(0.32), lineWidth: 0.5))
+        )
+        .fixedSize()
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+    }
+
+    private func reminderMentionPopup(
+        suggestions: [ReminderSuggestion],
+        selectedIndex: Int,
+        onPick: @escaping (ReminderSuggestion) -> Void,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        let clampedSelected = min(max(0, selectedIndex), max(0, suggestions.count - 1))
+        let columns = [
+            GridItem(.flexible(), spacing: 6),
+            GridItem(.flexible(), spacing: 6)
+        ]
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "alarm.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(alertRed.opacity(0.9))
+                Text(t.reminderMentionHeader)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                Spacer()
+                Text(t.reminderMentionNavHint)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.32))
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.38))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+            }
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(Array(suggestions.enumerated()), id: \.element.id) { idx, suggestion in
+                    let isSelected = idx == clampedSelected
+                    let tagText: String? = switch suggestion.kind {
+                    case .relative: suggestion.subtitle
+                    case .nextHour: t.reminderNextHourTag
+                    case .exact: nil
+                    }
+                    Button {
+                        onPick(suggestion)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(suggestion.time.formatted)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(isSelected ? alertRed : Color.white.opacity(0.88))
+                            Spacer(minLength: 4)
+                            if let tagText {
+                                Text(tagText)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? alertRed.opacity(0.82) : Color.white.opacity(0.38))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? alertRed.opacity(0.18) : Color.white.opacity(0.05))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected ? alertRed.opacity(0.52) : Color.white.opacity(0.06),
+                                            lineWidth: isSelected ? 0.8 : 0.5
+                                        )
+                                )
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(red: 0.075, green: 0.08, blue: 0.095))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(alertRed.opacity(0.24), lineWidth: 0.7)
+                )
+        )
+    }
+
+    private func syncMentionUIState() {
+        let visible = isMentionPopupVisible
+        uiState.isReminderMentionOpen = visible
+        uiState.shouldInterceptReturnForMention = visible && (mentionUserNavigated || activeMentionMatch?.isCompleteClockTime != true)
+    }
+
+    private func applyMentionSuggestion(_ suggestion: ReminderSuggestion, context: MentionContext) {
+        switch context {
+        case .capture:
+            if let match = ReminderTime.activeMention(in: captureText) {
+                var updated = captureText
+                updated.removeSubrange(match.tokenRange)
+                captureText = updated
+                    .replacingOccurrences(of: "[ \\t]{2,}$", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            withAnimation(.easeOut(duration: 0.14)) {
+                pendingCaptureReminder = suggestion.time
+                manualCaptureMentionOpen = false
+                dismissedCaptureMentionText = nil
+            }
+            uiState.hasActiveDraftText = !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingCaptureReminder != nil
+            focusTarget = .capture
+
+        case .big3:
+            if let match = ReminderTime.activeMention(in: newBig3Text) {
+                var updated = newBig3Text
+                updated.removeSubrange(match.tokenRange)
+                newBig3Text = updated
+                    .replacingOccurrences(of: "[ \\t]{2,}$", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            withAnimation(.easeOut(duration: 0.14)) {
+                pendingBig3Reminder = suggestion.time
+                manualBig3MentionOpen = false
+                dismissedBig3MentionText = nil
+            }
+            focusTarget = .newBig3
+        }
+        mentionSelectedIndex = 0
+        mentionUserNavigated = false
+        syncMentionUIState()
+    }
+
+    private func dismissActiveMention() {
+        switch activeMentionContext {
+        case .capture:
+            manualCaptureMentionOpen = false
+            if ReminderTime.activeMention(in: captureText) != nil {
+                dismissedCaptureMentionText = captureText
+            }
+        case .big3:
+            manualBig3MentionOpen = false
+            if ReminderTime.activeMention(in: newBig3Text) != nil {
+                dismissedBig3MentionText = newBig3Text
+            }
+        case nil:
+            manualCaptureMentionOpen = false
+            manualBig3MentionOpen = false
+        }
+        mentionUserNavigated = false
+        syncMentionUIState()
+    }
+
     private func submitCapture() {
-        guard let item = store.capture(captureText, forceTodo: isTodoMode, lockedKind: lockedCaptureKind) else { return }
+        let reminder = effectiveTodoMode ? pendingCaptureReminder : nil
+        guard let item = store.capture(
+            captureText,
+            forceTodo: isTodoMode,
+            lockedKind: lockedCaptureKind,
+            reminderTime: reminder
+        ) else { return }
         captureText = ""
+        pendingCaptureReminder = nil
+        manualCaptureMentionOpen = false
+        dismissedCaptureMentionText = nil
         uiState.hasActiveDraftText = false
+        syncMentionUIState()
         lastAppendedInboxID = item.id
     }
 

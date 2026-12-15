@@ -4,11 +4,13 @@ public struct ParsedCapture: Equatable, Sendable {
     public let kind: InboxKind
     public let text: String
     public let isDone: Bool
+    public let reminderTime: ReminderTime?
 
-    public init(kind: InboxKind, text: String, isDone: Bool = false) {
+    public init(kind: InboxKind, text: String, isDone: Bool = false, reminderTime: ReminderTime? = nil) {
         self.kind = kind
         self.text = text
         self.isDone = isDone
+        self.reminderTime = kind == .todo ? reminderTime : nil
     }
 }
 
@@ -18,6 +20,14 @@ public enum CaptureParser {
     public static func detectsTodoPrefix(_ raw: String) -> Bool {
         let leadingTrimmed = dropLeadingWhitespace(raw)
         return matchTodoPrefix(leadingTrimmed) != nil
+    }
+
+    /// Live preview of an inline `@HH:mm` reminder while typing a Todo or Big 3 item.
+    public static func detectReminderPreview(_ raw: String, isTodo: Bool) -> ReminderTime? {
+        guard isTodo else { return nil }
+        let extracted = ReminderTime.extractAtToken(from: raw)
+        guard !extracted.text.isEmpty else { return nil }
+        return extracted.reminder
     }
 
     /// Parses user input into a clean Note or Todo. Returns nil when the resulting body is empty.
@@ -37,14 +47,27 @@ public enum CaptureParser {
         }
 
         if let match = matchTodoPrefix(leadingTrimmed) {
-            let body = match.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            let extracted = ReminderTime.extractAtToken(from: match.body)
+            let body = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !body.isEmpty else { return nil }
-            return ParsedCapture(kind: .todo, text: body, isDone: match.isDone)
+            return ParsedCapture(kind: .todo, text: body, isDone: match.isDone, reminderTime: extracted.reminder)
         }
 
         let resolvedKind: InboxKind = lockedKind ?? (forceTodo ? .todo : .note)
+        if resolvedKind == .todo {
+            let extracted = ReminderTime.extractAtToken(from: trimmed)
+            let body = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return nil }
+            return ParsedCapture(
+                kind: .todo,
+                text: body,
+                isDone: false,
+                reminderTime: extracted.reminder
+            )
+        }
+
         return ParsedCapture(
-            kind: resolvedKind,
+            kind: .note,
             text: trimmed,
             isDone: false
         )

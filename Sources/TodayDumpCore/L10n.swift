@@ -172,6 +172,25 @@ public struct L10n: Sendable {
     public var msgFocusStarted: String { pick("已进入专注，亮起暖金灯", "已進入專注，亮起暖金燈", "Focusing — amber light on") }
     public var msgFocusCleared: String { pick("已退出专注", "已退出專注", "Focus cleared") }
 
+    // MARK: - Reminders
+    public var setReminderHelp: String { pick("设置提醒时间", "設定提醒時間", "Set reminder time") }
+    public var editReminderHelp: String { pick("修改提醒时间", "修改提醒時間", "Edit reminder time") }
+    public var clearReminderButton: String { pick("清除", "清除", "Clear") }
+    public var dismissReminderButton: String { pick("知道了", "知道了", "Dismiss") }
+    public var dismissReminderHelp: String { pick("关闭此提醒", "關閉此提醒", "Dismiss reminder") }
+    public var saveReminderButton: String { pick("设定", "設定", "Set") }
+    public var reminderInputPlaceholder: String { pick("如 10:00 / 1430", "如 10:00 / 1430", "e.g. 10:00") }
+    public var reminderInvalidInput: String { pick("请输入有效时间（如 10:00）", "請輸入有效時間（如 10:00）", "Enter a valid time (e.g. 10:00)") }
+    public func msgReminderSet(_ time: String) -> String {
+        pick("已设提醒 \(time)", "已設提醒 \(time)", "Reminder set for \(time)")
+    }
+    public var msgReminderCleared: String { pick("已清除提醒", "已清除提醒", "Reminder cleared") }
+    public var msgReminderDismissed: String { pick("已关闭提醒", "已關閉提醒", "Reminder dismissed") }
+    public var playSubtleSoundLabel: String { pick("完成与提醒轻提示音", "完成與提醒輕提示音", "Subtle sound for completion & reminders") }
+    public var reminderMentionHeader: String { pick("提醒时间", "提醒時間", "Remind at") }
+    public var reminderMentionNavHint: String { pick("↑↓←→ 选择 · ↵ 确认", "↑↓←→ 選擇 · ↵ 確認", "↑↓←→ select · ↵ pick") }
+    public var reminderNextHourTag: String { pick("整点", "整點", "Next hr") }
+
     // MARK: - Capture & Inbox
     public var modeTodo: String { "Todo" }
     public var modeNote: String { "Note" }
@@ -179,13 +198,13 @@ public struct L10n: Sendable {
     public var lockedTodoHelp: String { pick("当前在「待办」分类下，仅添加 Todo", "目前在「待辦」分類下，僅新增 Todo", "Locked to Tasks in this tab") }
     public var lockedNoteHelp: String { pick("当前在「闪念」分类下，仅添加 Note", "目前在「閃念」分類下，僅新增 Note", "Locked to Notes in this tab") }
     public var captureTodoPlaceholder: String {
-        pick("记一条待办… 按 Tab 切闪念", "記一條待辦… 按 Tab 切閃念", "Add a task… Tab for note")
+        pick("记一条待办… @ 设提醒 · Tab 切闪念", "記一條待辦… @ 設提醒 · Tab 切閃念", "Add a task… @ for time · Tab for note")
     }
     public var captureNotePlaceholder: String {
         pick("记一条闪念… 按 Tab 切待办", "記一條閃念… 按 Tab 切待辦", "Jot a thought… Tab for task")
     }
     public var captureTodoLockedPlaceholder: String {
-        pick("记一条待办…", "記一條待辦…", "Add a task…")
+        pick("记一条待办… 输入 @ 设提醒", "記一條待辦… 輸入 @ 設提醒", "Add a task… type @ for reminder")
     }
     public var captureNoteLockedPlaceholder: String {
         pick("记一条闪念…", "記一條閃念…", "Jot a thought…")

@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://github.com/qizong007/today-dump/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v0.1.0%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="Download v0.1.0 DMG" />
+      <img src="https://img.shields.io/badge/Download-v0.1.1%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="Download v0.1.1 DMG" />
     </a>
   </p>
 
@@ -97,7 +97,7 @@ type: today-dump
 
 ## Install
 
-1. Download **`Today-Dump-0.1.0-macOS-arm64.dmg`** from [**Releases**](https://github.com/qizong007/today-dump/releases/latest).
+1. Download **`Today-Dump-0.1.1-macOS-arm64.dmg`** from [**Releases**](https://github.com/qizong007/today-dump/releases/latest).
 2. Open the `.dmg` and drag **Today Dump.app** into **Applications**.
 3. Launch **Today Dump** — signed with Developer ID and notarized by Apple.
 
@@ -109,6 +109,7 @@ type: today-dump
 | :--- | :--- |
 | `⌥ Space` | Expand / collapse drawer (customizable) |
 | `Tab` / `⌘ T` | Switch Todo / Note (in **All** tab) |
+| `@` | Set a reminder time on a Todo / Big 3 (`↑↓←→` pick, `↵` confirm) |
 | `↵` | Capture item to bottom of list |
 | `⌘ 1` `⌘ 2` `⌘ 3` | Toggle Big 3 item 1–3 |
 | `⌘ ,` | Open Settings |

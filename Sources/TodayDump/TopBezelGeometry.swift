@@ -16,15 +16,17 @@ struct DisplayBezelMetrics: Equatable {
         return hasCameraHousing ? 34 : 26
     }
 
-    func compactWidth(leadingLabelWidth: CGFloat = 0) -> CGFloat {
+    func compactWidth(leadingLabelWidth: CGFloat = 0, trailingLabelWidth: CGFloat = 0) -> CGFloat {
         if hasCameraHousing {
-            // Symmetric ears flanking physical camera housing; widen gently when showing a focused task label
-            let neededEar = max(52, ceil(leadingLabelWidth) + 34)
-            let clampedEar = min(neededEar, 148)
+            // Symmetric ears flanking physical camera housing; widen gently for focused task or reminder label/time
+            let maxSide = max(leadingLabelWidth, trailingLabelWidth)
+            let neededEar = max(52, ceil(maxSide) + 34)
+            let clampedEar = min(neededEar, 156)
             return max(cameraHousingSize.width + clampedEar * 2, 284)
         }
-        let needed = ceil(leadingLabelWidth) + 96
-        return min(max(172, needed), 320)
+        let trailingSpace = max(48, ceil(trailingLabelWidth) + 22)
+        let needed = ceil(leadingLabelWidth) + trailingSpace + 48
+        return min(max(172, needed), 348)
     }
 
     var compactHeight: CGFloat {
@@ -34,9 +36,17 @@ struct DisplayBezelMetrics: Equatable {
         return menuBarHeight
     }
 
-    func compactFrame(leadingLabelWidth: CGFloat = 0) -> NSRect {
-        let width = compactWidth(leadingLabelWidth: leadingLabelWidth)
+    func compactFrame(leadingLabelWidth: CGFloat = 0, trailingLabelWidth: CGFloat = 0) -> NSRect {
+        let width = compactWidth(leadingLabelWidth: leadingLabelWidth, trailingLabelWidth: trailingLabelWidth)
         let height = compactHeight
+        let originX = screenFrame.midX - width / 2
+        let originY = screenFrame.maxY - height
+        return NSRect(x: round(originX), y: round(originY), width: round(width), height: round(height))
+    }
+
+    func reminderPopCanvasFrame(compactWidth: CGFloat, extraWidth: CGFloat = 48, extraHeight: CGFloat = 24) -> NSRect {
+        let width = min(compactWidth + extraWidth, screenFrame.width - 40)
+        let height = compactHeight + extraHeight
         let originX = screenFrame.midX - width / 2
         let originY = screenFrame.maxY - height
         return NSRect(x: round(originX), y: round(originY), width: round(width), height: round(height))
@@ -50,8 +60,8 @@ struct DisplayBezelMetrics: Equatable {
         return NSRect(x: round(originX), y: round(originY), width: round(totalWidth), height: round(clampedHeight))
     }
 
-    func hoverTriggerRect(leadingLabelWidth: CGFloat = 0) -> NSRect {
-        let triggerWidth = max(compactWidth(leadingLabelWidth: leadingLabelWidth), 180)
+    func hoverTriggerRect(leadingLabelWidth: CGFloat = 0, trailingLabelWidth: CGFloat = 0) -> NSRect {
+        let triggerWidth = max(compactWidth(leadingLabelWidth: leadingLabelWidth, trailingLabelWidth: trailingLabelWidth), 180)
         let triggerHeight = max(compactHeight + 4, 30)
         let originX = screenFrame.midX - triggerWidth / 2
         let originY = screenFrame.maxY - triggerHeight

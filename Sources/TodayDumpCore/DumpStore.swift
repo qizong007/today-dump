@@ -38,9 +38,12 @@ public final class DumpStore {
     public private(set) var syncStatus: StorageSyncStatus
     public private(set) var detectedObsidianVault: DetectedObsidianVault?
     public private(set) var transientMessage: String?
+    public private(set) var activeDueReminders: [ActiveReminder] = []
 
-    /// Invoked whenever Big 3 items or completion states change (used by menu bar status indicator).
+    /// Invoked whenever Big 3 items, completion states, or top-bar reminder state change.
     public var onBig3DidChange: (() -> Void)?
+    /// Invoked once when a scheduled reminder newly becomes due (used for Dynamic Island pop-out & sound).
+    public var onReminderTriggered: ((ActiveReminder) -> Void)?
 
     public let settingsDirectoryURL: URL
     private let settingsFileURL: URL
@@ -64,6 +67,8 @@ public final class DumpStore {
     private var lastSyncedMarkdown: String?
     private var messageTask: Task<Void, Never>?
     private var externalReloadTask: Task<Void, Never>?
+    private var dismissedRemindersByID: [UUID: ReminderTime] = [:]
+    private var triggeredReminderKeys: Set<String> = []
 
     public static func defaultSettingsDirectoryURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -148,6 +153,43 @@ public final class DumpStore {
         )
     }
 
+    /// Highest-priority currently due reminder (most recently triggered, Big 3 prioritized on ties).
+    public var primaryActiveReminder: ActiveReminder? {
+        activeDueReminders.first
+    }
+
+    /// Formatted short label for the collapsed top bar when a reminder is actively due.
+    public var collapsedReminderLabel: String? {
+        guard let active = primaryActiveReminder else { return nil }
+        return Self.formatFocusPreview(
+            active.text,
+            maxChars: settings.focusPreviewMaxChars,
+            appendEllipsis: settings.focusPreviewEllipsis
+        )
+    }
+
+    public func isReminderDue(big3ID: UUID) -> Bool {
+        activeDueReminders.contains { $0.isBig3 && $0.itemID == big3ID }
+    }
+
+    public func isReminderDue(inboxID: UUID) -> Bool {
+        activeDueReminders.contains { !$0.isBig3 && $0.itemID == inboxID }
+    }
+
+    public func isReminderDismissed(big3 item: Big3Item) -> Bool {
+        guard let time = item.reminderTime else { return false }
+        return isDismissed(itemID: item.id, text: item.text, time: time)
+    }
+
+    public func isReminderDismissed(inbox item: InboxItem) -> Bool {
+        guard item.kind == .todo, let time = item.reminderTime else { return false }
+        return isDismissed(itemID: item.id, text: item.text, time: time)
+    }
+
+    public func currentNow() -> Date {
+        nowProvider()
+    }
+
     public static func formatFocusPreview(_ text: String, maxChars: Int, appendEllipsis: Bool) -> String {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = AppSettings.clampedFocusPreviewMaxChars(maxChars)
@@ -183,19 +225,27 @@ public final class DumpStore {
     // MARK: - Capture & Inbox Actions
 
     @discardableResult
-    public func capture(_ rawText: String, forceTodo: Bool = true, lockedKind: InboxKind? = nil) -> InboxItem? {
+    public func capture(
+        _ rawText: String,
+        forceTodo: Bool = true,
+        lockedKind: InboxKind? = nil,
+        reminderTime: ReminderTime? = nil
+    ) -> InboxItem? {
         checkMidnightRollover()
         guard let parsed = CaptureParser.parse(rawText, forceTodo: forceTodo, lockedKind: lockedKind) else { return nil }
         let now = nowProvider()
+        let resolvedReminder = parsed.kind == .todo ? (parsed.reminderTime ?? reminderTime) : nil
         let item = InboxItem(
             kind: parsed.kind,
             text: parsed.text,
             isDone: parsed.isDone,
+            reminderTime: resolvedReminder,
             createdAt: now,
             completedAt: parsed.isDone ? now : nil
         )
         document.inbox.append(item)
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
         return item
     }
 
@@ -205,6 +255,7 @@ public final class DumpStore {
         document.inbox[index].isDone.toggle()
         document.inbox[index].completedAt = document.inbox[index].isDone ? nowProvider() : nil
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
     }
 
     public func convertNoteToTodo(_ id: UUID) {
@@ -220,8 +271,11 @@ public final class DumpStore {
         guard let index = document.inbox.firstIndex(where: { $0.id == id }) else { return }
         document.inbox[index].kind = .note
         document.inbox[index].isDone = false
+        document.inbox[index].reminderTime = nil
         document.inbox[index].completedAt = nil
+        dismissedRemindersByID.removeValue(forKey: id)
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         showMessage(l10n.msgConvertedToNote)
     }
 
@@ -229,9 +283,41 @@ public final class DumpStore {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               let index = document.inbox.firstIndex(where: { $0.id == id }) else { return }
-        document.inbox[index].text = cleaned
+        if document.inbox[index].kind == .todo {
+            let extracted = ReminderTime.extractAtToken(from: cleaned)
+            guard !extracted.text.isEmpty else { return }
+            document.inbox[index].text = extracted.text
+            if let newReminder = extracted.reminder {
+                clearDismissedAndTriggered(itemID: id, text: extracted.text, time: newReminder)
+                document.inbox[index].reminderTime = newReminder
+            }
+        } else {
+            document.inbox[index].text = cleaned
+        }
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
         showMessage(l10n.msgSaved)
+    }
+
+    public func setInboxReminder(id: UUID, time: ReminderTime?) {
+        guard let index = document.inbox.firstIndex(where: { $0.id == id }),
+              document.inbox[index].kind == .todo else { return }
+        let oldTime = document.inbox[index].reminderTime
+        let text = document.inbox[index].text
+        if let oldTime {
+            clearDismissedAndTriggered(itemID: id, text: text, time: oldTime)
+        }
+        if let time {
+            clearDismissedAndTriggered(itemID: id, text: text, time: time)
+        }
+        document.inbox[index].reminderTime = time
+        writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
+        if let time {
+            showMessage(l10n.msgReminderSet(time.formatted))
+        } else {
+            showMessage(l10n.msgReminderCleared)
+        }
     }
 
     public func moveInboxItem(fromID sourceID: UUID, toID destinationID: UUID, persist: Bool = true) {
@@ -255,7 +341,9 @@ public final class DumpStore {
         let before = document.inbox.count
         document.inbox.removeAll { $0.id == id }
         guard document.inbox.count != before else { return }
+        dismissedRemindersByID.removeValue(forKey: id)
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         showMessage(l10n.msgDeleted)
     }
 
@@ -266,6 +354,7 @@ public final class DumpStore {
         let removed = before - document.inbox.count
         if removed > 0 {
             writeActiveMarkdown()
+            evaluateReminders(emitTrigger: false)
             showMessage(l10n.msgClearedCompleted(removed))
         }
         return removed
@@ -274,7 +363,7 @@ public final class DumpStore {
     // MARK: - Big 3 Crown Actions (Dynamic 1...3, Draggable, Pinnable)
 
     @discardableResult
-    public func addBig3(text: String, sourceKind: InboxKind = .todo) -> Bool {
+    public func addBig3(text: String, sourceKind: InboxKind = .todo, reminderTime: ReminderTime? = nil) -> Bool {
         checkMidnightRollover()
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, document.big3Items.count < 3 else {
@@ -283,10 +372,19 @@ public final class DumpStore {
             }
             return false
         }
+        let extracted = ReminderTime.extractAtToken(from: cleaned)
+        guard !extracted.text.isEmpty else { return false }
         document.big3Items.append(
-            Big3Item(text: cleaned, isDone: false, sourceKind: sourceKind, createdAt: nowProvider())
+            Big3Item(
+                text: extracted.text,
+                isDone: false,
+                sourceKind: sourceKind,
+                reminderTime: extracted.reminder ?? reminderTime,
+                createdAt: nowProvider()
+            )
         )
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
         onBig3DidChange?()
         return true
     }
@@ -295,13 +393,40 @@ public final class DumpStore {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
-        document.big3Items[index].text = cleaned
+        let extracted = ReminderTime.extractAtToken(from: cleaned)
+        guard !extracted.text.isEmpty else { return }
+        document.big3Items[index].text = extracted.text
+        if let newReminder = extracted.reminder {
+            clearDismissedAndTriggered(itemID: id, text: extracted.text, time: newReminder)
+            document.big3Items[index].reminderTime = newReminder
+        }
         if document.big3Items[index].isFocused {
             settings.focusedBig3DateKey = document.activeDateKey
-            settings.focusedBig3Text = cleaned
+            settings.focusedBig3Text = extracted.text
         }
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
         showMessage(l10n.msgSaved)
+    }
+
+    public func setBig3Reminder(id: UUID, time: ReminderTime?) {
+        guard let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
+        let oldTime = document.big3Items[index].reminderTime
+        let text = document.big3Items[index].text
+        if let oldTime {
+            clearDismissedAndTriggered(itemID: id, text: text, time: oldTime)
+        }
+        if let time {
+            clearDismissedAndTriggered(itemID: id, text: text, time: time)
+        }
+        document.big3Items[index].reminderTime = time
+        writeActiveMarkdown()
+        evaluateReminders(emitTrigger: true)
+        if let time {
+            showMessage(l10n.msgReminderSet(time.formatted))
+        } else {
+            showMessage(l10n.msgReminderCleared)
+        }
     }
 
     @discardableResult
@@ -339,6 +464,7 @@ public final class DumpStore {
             settings.focusedBig3Text = nil
         }
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         onBig3DidChange?()
         return document.big3Items[index].isDone
     }
@@ -379,11 +505,16 @@ public final class DumpStore {
             kind: item.sourceKind,
             text: item.text,
             isDone: item.sourceKind == .todo ? item.isDone : false,
+            reminderTime: item.sourceKind == .todo ? item.reminderTime : nil,
             createdAt: item.createdAt,
             completedAt: item.completedAt
         )
+        if let dismissed = dismissedRemindersByID.removeValue(forKey: item.id) {
+            dismissedRemindersByID[returned.id] = dismissed
+        }
         document.inbox.insert(returned, at: 0)
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         onBig3DidChange?()
         showMessage(l10n.msgUnpinned)
     }
@@ -393,11 +524,13 @@ public final class DumpStore {
         let wasFocused = document.big3Items.first(where: { $0.id == id })?.isFocused == true
         document.big3Items.removeAll { $0.id == id }
         guard document.big3Items.count != before else { return }
+        dismissedRemindersByID.removeValue(forKey: id)
         if wasFocused {
             settings.focusedBig3DateKey = nil
             settings.focusedBig3Text = nil
         }
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         onBig3DidChange?()
         showMessage(l10n.msgDeleted)
     }
@@ -414,17 +547,21 @@ public final class DumpStore {
         }
 
         let item = document.inbox.remove(at: inboxIndex)
-        document.big3Items.append(
-            Big3Item(
-                text: item.text,
-                isDone: item.kind == .todo ? item.isDone : false,
-                sourceKind: item.kind,
-                createdAt: item.createdAt,
-                completedAt: item.completedAt
-            )
+        let pinned = Big3Item(
+            text: item.text,
+            isDone: item.kind == .todo ? item.isDone : false,
+            sourceKind: item.kind,
+            reminderTime: item.kind == .todo ? item.reminderTime : nil,
+            createdAt: item.createdAt,
+            completedAt: item.completedAt
         )
+        if let dismissed = dismissedRemindersByID.removeValue(forKey: item.id) {
+            dismissedRemindersByID[pinned.id] = dismissed
+        }
+        document.big3Items.append(pinned)
         let newIndex = document.big3Items.count - 1
         writeActiveMarkdown()
+        evaluateReminders(emitTrigger: false)
         onBig3DidChange?()
         showMessage(l10n.msgPinnedToBig3(newIndex + 1))
         return .pinned(index: newIndex)
@@ -547,10 +684,12 @@ public final class DumpStore {
             document.titleLine = nil
             document.extraTrailingContent = nil
             lastSyncedMarkdown = nil
+            resetReminderSessionStateForNewDay()
 
             loadActiveFileFromDiskIfPresent()
             refreshArchivesFromFolder()
             refreshMorningCarryoverIfNeeded()
+            evaluateReminders(emitTrigger: false)
             syncStatus = .ready(activeMarkdownFileURL.lastPathComponent)
             onBig3DidChange?()
             return true
@@ -680,6 +819,7 @@ public final class DumpStore {
                 document.titleLine = nil
                 document.extraTrailingContent = nil
                 lastSyncedMarkdown = nil
+                evaluateReminders(emitTrigger: false)
                 syncStatus = .ready(fileURL.lastPathComponent)
                 onBig3DidChange?()
             }
@@ -707,9 +847,175 @@ public final class DumpStore {
             lastSyncedMarkdown = content
 
             syncStatus = force ? .ready(fileURL.lastPathComponent) : .reloadedFromDisk(nowProvider())
+            evaluateReminders(emitTrigger: !force)
             onBig3DidChange?()
         } catch {
             syncStatus = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Reminder Scheduling & Evaluation Engine
+
+    public func dismissReminder(big3ID: UUID) {
+        guard let item = document.big3Items.first(where: { $0.id == big3ID }),
+              let time = item.reminderTime else { return }
+        recordDismissed(itemID: item.id, text: item.text, time: time)
+        evaluateReminders(emitTrigger: false)
+        showMessage(l10n.msgReminderDismissed)
+    }
+
+    public func dismissReminder(inboxID: UUID) {
+        guard let item = document.inbox.first(where: { $0.id == inboxID }),
+              item.kind == .todo,
+              let time = item.reminderTime else { return }
+        recordDismissed(itemID: item.id, text: item.text, time: time)
+        evaluateReminders(emitTrigger: false)
+        showMessage(l10n.msgReminderDismissed)
+    }
+
+    public func dismissReminder(_ reminder: ActiveReminder) {
+        switch reminder.target {
+        case .big3(let id):
+            dismissReminder(big3ID: id)
+        case .inbox(let id):
+            dismissReminder(inboxID: id)
+        }
+    }
+
+    /// Re-evaluates all scheduled reminders against current time.
+    /// Safe to call periodically (e.g., every second) — only notifies UI/callbacks on actual transitions.
+    public func evaluateReminders(emitTrigger: Bool = true) {
+        let now = nowProvider()
+        let dateKey = document.activeDateKey
+        let tz = activeTimeZone
+
+        var due: [(reminder: ActiveReminder, order: Int)] = []
+        var order = 0
+
+        for item in document.big3Items where !item.isDone {
+            guard let time = item.reminderTime,
+                  let triggerDate = time.date(on: dateKey, timeZone: tz),
+                  now >= triggerDate,
+                  !isDismissed(itemID: item.id, text: item.text, time: time) else {
+                continue
+            }
+            due.append((
+                ActiveReminder(
+                    target: .big3(item.id),
+                    itemID: item.id,
+                    isBig3: true,
+                    text: item.text,
+                    reminderTime: time,
+                    triggerDate: triggerDate
+                ),
+                order
+            ))
+            order += 1
+        }
+
+        for item in document.inbox where item.kind == .todo && !item.isDone {
+            guard let time = item.reminderTime,
+                  let triggerDate = time.date(on: dateKey, timeZone: tz),
+                  now >= triggerDate,
+                  !isDismissed(itemID: item.id, text: item.text, time: time) else {
+                continue
+            }
+            due.append((
+                ActiveReminder(
+                    target: .inbox(item.id),
+                    itemID: item.id,
+                    isBig3: false,
+                    text: item.text,
+                    reminderTime: time,
+                    triggerDate: triggerDate
+                ),
+                order
+            ))
+            order += 1
+        }
+
+        // Most recently triggered reminder takes spotlight; ties favor Big 3 then document order.
+        let sortedDue = due.sorted { lhs, rhs in
+            if lhs.reminder.reminderTime != rhs.reminder.reminderTime {
+                return lhs.reminder.reminderTime > rhs.reminder.reminderTime
+            }
+            if lhs.reminder.isBig3 != rhs.reminder.isBig3 {
+                return lhs.reminder.isBig3
+            }
+            return lhs.order < rhs.order
+        }.map(\.reminder)
+
+        let previousPrimary = activeDueReminders.first
+        let didListChange = sortedDue != activeDueReminders
+        if didListChange {
+            activeDueReminders = sortedDue
+        }
+
+        var newlyTriggered: ActiveReminder? = nil
+        for reminder in sortedDue {
+            let sig = reminderSignature(text: reminder.text, time: reminder.reminderTime)
+            if !triggeredReminderKeys.contains(sig) {
+                triggeredReminderKeys.insert(sig)
+                if newlyTriggered == nil {
+                    newlyTriggered = reminder
+                }
+            }
+        }
+
+        if previousPrimary != activeDueReminders.first {
+            onBig3DidChange?()
+        }
+
+        if emitTrigger, let newlyTriggered {
+            onReminderTriggered?(newlyTriggered)
+        }
+    }
+
+    private func reminderSignature(text: String, time: ReminderTime) -> String {
+        "\(document.activeDateKey)|\(text)|\(time.formatted)"
+    }
+
+    private func isDismissed(itemID: UUID, text: String, time: ReminderTime) -> Bool {
+        if dismissedRemindersByID[itemID] == time {
+            return true
+        }
+        guard settings.dismissedReminderDateKey == document.activeDateKey else {
+            return false
+        }
+        let sig = reminderSignature(text: text, time: time)
+        return settings.dismissedReminderKeys.contains(sig)
+    }
+
+    private func recordDismissed(itemID: UUID, text: String, time: ReminderTime) {
+        dismissedRemindersByID[itemID] = time
+        let sig = reminderSignature(text: text, time: time)
+        if settings.dismissedReminderDateKey != document.activeDateKey {
+            settings.dismissedReminderDateKey = document.activeDateKey
+            settings.dismissedReminderKeys = [sig]
+        } else if !settings.dismissedReminderKeys.contains(sig) {
+            settings.dismissedReminderKeys.append(sig)
+        }
+    }
+
+    private func clearDismissedAndTriggered(itemID: UUID, text: String, time: ReminderTime) {
+        if dismissedRemindersByID[itemID] == time {
+            dismissedRemindersByID.removeValue(forKey: itemID)
+        }
+        let sig = reminderSignature(text: text, time: time)
+        triggeredReminderKeys.remove(sig)
+        if settings.dismissedReminderDateKey == document.activeDateKey,
+           settings.dismissedReminderKeys.contains(sig) {
+            settings.dismissedReminderKeys.removeAll { $0 == sig }
+        }
+    }
+
+    private func resetReminderSessionStateForNewDay() {
+        dismissedRemindersByID.removeAll()
+        triggeredReminderKeys.removeAll()
+        activeDueReminders = []
+        if settings.dismissedReminderDateKey != document.activeDateKey {
+            settings.dismissedReminderDateKey = document.activeDateKey
+            settings.dismissedReminderKeys = []
         }
     }
 
@@ -729,6 +1035,7 @@ public final class DumpStore {
         loadActiveFileFromDiskIfPresent()
         refreshArchivesFromFolder()
         refreshMorningCarryoverIfNeeded()
+        evaluateReminders(emitTrigger: false)
 
         syncStatus = .ready(activeMarkdownFileURL.lastPathComponent)
         onBig3DidChange?()

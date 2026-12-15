@@ -99,6 +99,7 @@ public enum MarkdownDocumentCodec {
                             Big3Item(
                                 text: parsed.text,
                                 isDone: parsed.isDone,
+                                reminderTime: parsed.reminderTime,
                                 createdAt: parsed.timestamp,
                                 completedAt: parsed.isDone ? parsed.timestamp : nil
                             )
@@ -106,7 +107,10 @@ public enum MarkdownDocumentCodec {
                     }
                 } else if let plain = parsePlainBullet(trimmed), !isPlaceholderLine(plain) {
                     if big3Items.count < 3 {
-                        big3Items.append(Big3Item(text: plain, isDone: false, createdAt: referenceDate))
+                        let extracted = ReminderTime.extractAtToken(from: plain)
+                        if !extracted.text.isEmpty {
+                            big3Items.append(Big3Item(text: extracted.text, isDone: false, reminderTime: extracted.reminder, createdAt: referenceDate))
+                        }
                     }
                 }
 
@@ -117,12 +121,16 @@ public enum MarkdownDocumentCodec {
                             kind: .todo,
                             text: parsed.text,
                             isDone: parsed.isDone,
+                            reminderTime: parsed.reminderTime,
                             createdAt: parsed.timestamp,
                             completedAt: parsed.isDone ? parsed.timestamp : nil
                         )
                     )
                 } else if let plain = parsePlainBullet(trimmed), !isPlaceholderLine(plain) {
-                    taskItems.append(InboxItem(kind: .todo, text: plain, isDone: false, createdAt: referenceDate))
+                    let extracted = ReminderTime.extractAtToken(from: plain)
+                    if !extracted.text.isEmpty {
+                        taskItems.append(InboxItem(kind: .todo, text: extracted.text, isDone: false, reminderTime: extracted.reminder, createdAt: referenceDate))
+                    }
                 }
 
             case .notes:
@@ -194,15 +202,17 @@ public enum MarkdownDocumentCodec {
         output.append("## Big 3")
         for item in activeBig3 {
             let mark = item.isDone ? "x" : " "
-            output.append("- [\(mark)] \(singleLine(item.text))")
+            let reminderSuffix = item.reminderTime.map { " @\($0.formatted)" } ?? ""
+            output.append("- [\(mark)] \(singleLine(item.text))\(reminderSuffix)")
         }
         output.append("")
 
         output.append("## Tasks")
         for item in tasks {
             let mark = item.isDone ? "x" : " "
+            let reminderSuffix = item.reminderTime.map { " @\($0.formatted)" } ?? ""
             let stamp = DateKeyFormatter.timeString(for: item.createdAt, timeZone: timeZone)
-            output.append("- [\(mark)] \(singleLine(item.text)) `\(stamp)`")
+            output.append("- [\(mark)] \(singleLine(item.text))\(reminderSuffix) `\(stamp)`")
         }
         output.append("")
 
@@ -261,6 +271,7 @@ public enum MarkdownDocumentCodec {
         let text: String
         let isDone: Bool
         let timestamp: Date
+        let reminderTime: ReminderTime?
     }
 
     private static func parseTaskBullet(
@@ -279,9 +290,22 @@ public enum MarkdownDocumentCodec {
 
         let isDone = trimmed[markRange].lowercased() == "x"
         let rawBody = String(trimmed[bodyRange]).trimmingCharacters(in: .whitespaces)
-        let (cleanBody, date) = stripTrailingTimestamp(rawBody, fallbackDate: fallbackDate, dateKey: dateKey, timeZone: timeZone)
-        guard !cleanBody.isEmpty else { return nil }
-        return ParsedTask(text: cleanBody, isDone: isDone, timestamp: date)
+        let (afterStamp, date1, foundStamp1) = stripTrailingTimestamp(rawBody, fallbackDate: fallbackDate, dateKey: dateKey, timeZone: timeZone)
+        let extracted = ReminderTime.extractAtToken(from: afterStamp)
+
+        let finalBody: String
+        let finalDate: Date
+        if !foundStamp1 {
+            let (afterStamp2, date2, _) = stripTrailingTimestamp(extracted.text, fallbackDate: fallbackDate, dateKey: dateKey, timeZone: timeZone)
+            finalBody = afterStamp2
+            finalDate = date2
+        } else {
+            finalBody = extracted.text
+            finalDate = date1
+        }
+
+        guard !finalBody.isEmpty else { return nil }
+        return ParsedTask(text: finalBody, isDone: isDone, timestamp: finalDate, reminderTime: extracted.reminder)
     }
 
     private static func parsePlainBullet(_ trimmed: String) -> String? {
@@ -320,18 +344,18 @@ public enum MarkdownDocumentCodec {
         fallbackDate: Date,
         dateKey: String,
         timeZone: TimeZone
-    ) -> (String, Date) {
+    ) -> (String, Date, Bool) {
         let pattern = "\\s+`(\\d{2}:\\d{2})`$"
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
               let fullRange = Range(match.range, in: body),
               let timeRange = Range(match.range(at: 1), in: body) else {
-            return (body, fallbackDate)
+            return (body, fallbackDate, false)
         }
         let hhmm = String(body[timeRange])
         let clean = String(body[..<fullRange.lowerBound]).trimmingCharacters(in: .whitespaces)
         let ts = combineDate(dateKey: dateKey, hhmm: hhmm, timeZone: timeZone) ?? fallbackDate
-        return (clean, ts)
+        return (clean, ts, true)
     }
 
     private static func combineDate(dateKey: String, hhmm: String, timeZone: TimeZone) -> Date? {

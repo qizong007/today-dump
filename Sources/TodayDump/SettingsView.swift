@@ -14,7 +14,7 @@ struct SettingsView: View {
     private var t: L10n { store.l10n }
 
     private var appVersionText: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
         return "Today Dump v\(version)"
     }
 
@@ -113,6 +113,8 @@ struct SettingsView: View {
                             launchAtLogin = LaunchAtLogin.isEnabled
                         }
                     }
+
+                Toggle(t.playSubtleSoundLabel, isOn: $store.settings.playSubtleSound)
             }
 
             Section(t.sectionFocusBar) {
@@ -153,7 +155,7 @@ struct SettingsView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
         }
-        .frame(width: 430, height: 472)
+        .frame(width: 430, height: 500)
     }
 
     private var displayPath: String {

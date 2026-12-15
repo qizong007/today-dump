@@ -10,6 +10,13 @@ enum DrawerOpenSource {
     case menuBar
 }
 
+enum MentionNavDirection {
+    case left
+    case right
+    case up
+    case down
+}
+
 @MainActor
 @Observable
 final class DrawerUIState {
@@ -28,10 +35,19 @@ final class DrawerUIState {
     var focusCaptureTrigger: Int = 0
     var focusBig3IndexTrigger: (index: Int, token: Int) = (0, 0)
     var toggleCaptureModeTrigger: Int = 0
+    var isReminderMentionOpen: Bool = false
+    var shouldInterceptReturnForMention: Bool = false
+    var reminderMentionMoveTrigger: (direction: MentionNavDirection, token: Int) = (.right, 0)
+    var reminderMentionConfirmTrigger: Int = 0
+    var reminderMentionDismissTrigger: Int = 0
     var compactWidth: CGFloat = 250
     var compactHeight: CGFloat = 32
     var hasCameraHousing: Bool = true
     var cameraHousingWidth: CGFloat = 180
+    var isReminderPopped: Bool = false
+    var reminderPopExtraWidth: CGFloat = 28
+    var reminderPopExtraHeight: CGFloat = 10
+    var scrollToReminderTrigger: (id: UUID?, token: Int) = (nil, 0)
 }
 
 @MainActor
@@ -40,7 +56,10 @@ final class ObsidianDrawerPanel: NSPanel {
     var allowsKeyActivation: Bool = false
     var onEscapeKey: (() -> Bool)?
     var onTabKey: (() -> Bool)?
+    var onArrowKey: ((MentionNavDirection) -> Bool)?
+    var onReturnKey: (() -> Bool)?
     var onCommandShortcut: ((NSEvent) -> Bool)?
+    var shouldPreserveFocusOnClick: (() -> Bool)?
 
     override var canBecomeKey: Bool { allowsKeyActivation }
     override var canBecomeMain: Bool { false }
@@ -51,6 +70,7 @@ final class ObsidianDrawerPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown,
+           shouldPreserveFocusOnClick?() != true,
            let textView = firstResponder as? NSTextView,
            let hitView = contentView?.hitTest(event.locationInWindow) {
             // Clicking anywhere outside the currently active text field resigns focus so inline edits auto-save.
@@ -68,9 +88,28 @@ final class ObsidianDrawerPanel: NSPanel {
                 return
             }
 
-            // Tab key (plain Tab without modifiers) switches Todo <-> Note cleanly
+            // Tab key (plain Tab without modifiers) confirms @ mention or switches Todo <-> Note
             let cleanMods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == 48, cleanMods.isEmpty, !isComposing, onTabKey?() == true {
+                return
+            }
+
+            // Arrow keys (Left/Right/Down/Up) navigate open 2x2 @ reminder menu
+            if cleanMods.isEmpty, !isComposing {
+                let arrowDir: MentionNavDirection? = switch event.keyCode {
+                case 123: .left
+                case 124: .right
+                case 125: .down
+                case 126: .up
+                default: nil
+                }
+                if let arrowDir, onArrowKey?(arrowDir) == true {
+                    return
+                }
+            }
+
+            // Return / Enter confirms highlighted @ reminder suggestion when active
+            if (event.keyCode == 36 || event.keyCode == 76), cleanMods.isEmpty, !isComposing, onReturnKey?() == true {
                 return
             }
 
@@ -106,6 +145,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     private var hoverDwellTask: Task<Void, Never>?
     private var hoverExitTask: Task<Void, Never>?
     private var collapseShrinkTask: Task<Void, Never>?
+    private var reminderPopTask: Task<Void, Never>?
 
     private let onOpenSettings: @MainActor () -> Void
     private let drawerWidth: CGFloat = 440
@@ -152,9 +192,22 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         hoverExitTask = nil
         collapseShrinkTask?.cancel()
         collapseShrinkTask = nil
+        reminderPopTask?.cancel()
+        reminderPopTask = nil
+        uiState.isReminderPopped = false
 
         store.checkMidnightRollover()
+        store.evaluateReminders(emitTrigger: false)
         openSource = source
+
+        if let activeReminder = store.primaryActiveReminder {
+            uiState.showArchiveView = false
+            uiState.selectedArchiveDateKey = nil
+            uiState.scrollToReminderTrigger = (
+                activeReminder.isBig3 ? nil : activeReminder.itemID,
+                uiState.scrollToReminderTrigger.token + 1
+            )
+        }
 
         let screen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first
         if let screen {
@@ -242,6 +295,75 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Organic Dynamic Island pop-out pulse when a scheduled reminder reaches its time.
+    /// Gently widens and dips the top pill, holds briefly, then glides back flush while keeping the red alert active.
+    func triggerReminderPopOut(for reminder: ActiveReminder) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        if store.settings.playSubtleSound {
+            if let sound = NSSound(named: NSSound.Name("Glass")) ?? NSSound(named: NSSound.Name("Tink")) {
+                sound.volume = 0.28
+                sound.play()
+            }
+        }
+
+        if uiState.isExpanded {
+            uiState.showArchiveView = false
+            uiState.selectedArchiveDateKey = nil
+            uiState.scrollToReminderTrigger = (
+                reminder.isBig3 ? nil : reminder.itemID,
+                uiState.scrollToReminderTrigger.token + 1
+            )
+            return
+        }
+
+        reminderPopTask?.cancel()
+        reminderPopTask = nil
+        collapseShrinkTask?.cancel()
+        collapseShrinkTask = nil
+
+        if let screen = currentScreen ?? TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first {
+            applyScreenMetrics(screen)
+        }
+        guard let metrics = currentMetrics else { return }
+
+        let popCanvas = metrics.reminderPopCanvasFrame(
+            compactWidth: uiState.compactWidth,
+            extraWidth: 48,
+            extraHeight: 24
+        )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        panel.pinnedTargetFrame = popCanvas
+        panel.setFrame(popCanvas, display: false)
+        CATransaction.commit()
+
+        panel.allowsKeyActivation = false
+        panel.orderFrontRegardless()
+
+        reminderPopTask = Task { @MainActor [weak self] in
+            // 1 frame for WindowServer to commit the expanded transparent canvas before springing
+            try? await Task.sleep(for: .milliseconds(16))
+            guard let self, !Task.isCancelled, !self.uiState.isExpanded else { return }
+
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.66, blendDuration: 0.10)) {
+                self.uiState.isReminderPopped = true
+            }
+
+            // Hold the popped Dynamic Island posture briefly so it catches the eye without nagging
+            try? await Task.sleep(for: .milliseconds(2400))
+            guard !Task.isCancelled, !self.uiState.isExpanded else { return }
+
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.84, blendDuration: 0.10)) {
+                self.uiState.isReminderPopped = false
+            }
+
+            try? await Task.sleep(for: .milliseconds(420))
+            guard !Task.isCancelled, !self.uiState.isExpanded else { return }
+            self.settleCollapsedFrame()
+        }
+    }
+
     func refreshVisibilityAndPosition(animated: Bool = false) {
         if let screen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first {
             applyScreenMetrics(screen)
@@ -256,6 +378,16 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             panel.pinnedTargetFrame = expandedFrame
             panel.setFrame(expandedFrame, display: true, animate: animated)
             panel.orderFrontRegardless()
+        } else if uiState.isReminderPopped {
+            guard let metrics = currentMetrics else { return }
+            let popCanvas = metrics.reminderPopCanvasFrame(
+                compactWidth: uiState.compactWidth,
+                extraWidth: 48,
+                extraHeight: 24
+            )
+            panel.pinnedTargetFrame = popCanvas
+            panel.setFrame(popCanvas, display: true, animate: animated)
+            panel.orderFrontRegardless()
         } else {
             settleCollapsedFrame()
         }
@@ -263,17 +395,31 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
     // MARK: - Setup
 
-    private func currentCollapsedLabelWidth() -> CGFloat {
+    private func currentCollapsedSideWidths() -> (leading: CGFloat, trailing: CGFloat) {
+        if let active = store.primaryActiveReminder {
+            let leadingText = store.collapsedReminderLabel ?? active.text
+            let leadingFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+            let leadingW = (leadingText as NSString).size(withAttributes: [.font: leadingFont]).width + 12
+
+            let trailingText = active.reminderTime.formatted
+            let trailingFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+            let trailingW = (trailingText as NSString).size(withAttributes: [.font: trailingFont]).width + 4
+            return (leadingW, trailingW)
+        }
+
         let text = store.collapsedFocusLabel ?? "Today"
         let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        return (text as NSString).size(withAttributes: [.font: font]).width
+        let leadingW = (text as NSString).size(withAttributes: [.font: font]).width
+        return (leadingW, 0)
     }
 
     private func setupPanel() {
         let initialScreen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first
-        let labelW = currentCollapsedLabelWidth()
-        let initialFrame = initialScreen?.bezelMetrics.compactFrame(leadingLabelWidth: labelW)
-            ?? NSRect(x: 500, y: 800, width: 250, height: 32)
+        let widths = currentCollapsedSideWidths()
+        let initialFrame = initialScreen?.bezelMetrics.compactFrame(
+            leadingLabelWidth: widths.leading,
+            trailingLabelWidth: widths.trailing
+        ) ?? NSRect(x: 500, y: 800, width: 250, height: 32)
 
         let panel = ObsidianDrawerPanel(
             contentRect: initialFrame,
@@ -297,6 +443,10 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         panel.onEscapeKey = { [weak self] in
             guard let self, self.uiState.isExpanded else { return false }
+            if self.uiState.isReminderMentionOpen {
+                self.uiState.reminderMentionDismissTrigger += 1
+                return true
+            }
             if self.uiState.hasPendingDeleteConfirmation {
                 self.uiState.cancelDeleteConfirmationTrigger += 1
                 return true
@@ -323,7 +473,33 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         panel.onTabKey = { [weak self] in
             guard let self, self.uiState.isExpanded, !self.uiState.showArchiveView else { return false }
+            if self.uiState.isReminderMentionOpen {
+                self.uiState.reminderMentionConfirmTrigger += 1
+                return true
+            }
+            guard !self.uiState.isEditingInline else { return false }
             self.uiState.toggleCaptureModeTrigger += 1
+            return true
+        }
+
+        panel.onArrowKey = { [weak self] direction in
+            guard let self, self.uiState.isExpanded, self.uiState.isReminderMentionOpen else { return false }
+            self.uiState.reminderMentionMoveTrigger = (direction, self.uiState.reminderMentionMoveTrigger.token + 1)
+            return true
+        }
+
+        panel.shouldPreserveFocusOnClick = { [weak self] in
+            self?.uiState.isReminderMentionOpen == true
+        }
+
+        panel.onReturnKey = { [weak self] in
+            guard let self,
+                  self.uiState.isExpanded,
+                  self.uiState.isReminderMentionOpen,
+                  self.uiState.shouldInterceptReturnForMention else {
+                return false
+            }
+            self.uiState.reminderMentionConfirmTrigger += 1
             return true
         }
 
@@ -383,23 +559,32 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         currentScreen = screen
         let metrics = screen.bezelMetrics
         currentMetrics = metrics
-        let labelW = currentCollapsedLabelWidth()
-        uiState.compactWidth = metrics.compactWidth(leadingLabelWidth: labelW)
+        let widths = currentCollapsedSideWidths()
+        uiState.compactWidth = metrics.compactWidth(
+            leadingLabelWidth: widths.leading,
+            trailingLabelWidth: widths.trailing
+        )
         uiState.compactHeight = metrics.compactHeight
         uiState.hasCameraHousing = metrics.hasCameraHousing
         uiState.cameraHousingWidth = metrics.hasCameraHousing ? metrics.cameraHousingSize.width : 0
     }
 
     private func settleCollapsedFrame() {
-        if store.settings.triggerMode == .menuBarAndShortcut {
+        if store.settings.triggerMode == .menuBarAndShortcut && store.primaryActiveReminder == nil {
             panel.orderOut(nil)
             return
         }
 
         guard let metrics = currentMetrics else { return }
-        let labelW = currentCollapsedLabelWidth()
-        uiState.compactWidth = metrics.compactWidth(leadingLabelWidth: labelW)
-        let frame = metrics.compactFrame(leadingLabelWidth: labelW)
+        let widths = currentCollapsedSideWidths()
+        uiState.compactWidth = metrics.compactWidth(
+            leadingLabelWidth: widths.leading,
+            trailingLabelWidth: widths.trailing
+        )
+        let frame = metrics.compactFrame(
+            leadingLabelWidth: widths.leading,
+            trailingLabelWidth: widths.trailing
+        )
         panel.pinnedTargetFrame = frame
         panel.setFrame(frame, display: true)
         panel.allowsKeyActivation = false
@@ -465,10 +650,10 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
     private func handlePointerMove(_ pointer: NSPoint) {
         let mode = store.settings.triggerMode
-        guard mode != .menuBarAndShortcut else { return }
+        guard mode != .menuBarAndShortcut || store.primaryActiveReminder != nil else { return }
 
         if uiState.isExpanded {
-            guard openSource == .hover, !uiState.isPinned, !uiState.hasActiveDraftText, !uiState.isDraggingItem else {
+            guard openSource == .hover, !uiState.isPinned, !uiState.hasActiveDraftText, !uiState.isDraggingItem, !uiState.isEditingInline else {
                 hoverExitTask?.cancel()
                 hoverExitTask = nil
                 return
@@ -483,7 +668,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
                     try? await Task.sleep(for: .milliseconds(240))
                     guard let self, !Task.isCancelled else { return }
                     self.hoverExitTask = nil
-                    if self.uiState.isExpanded, !self.uiState.isPinned, !self.uiState.hasActiveDraftText, !self.uiState.isDraggingItem {
+                    if self.uiState.isExpanded, !self.uiState.isPinned, !self.uiState.hasActiveDraftText, !self.uiState.isDraggingItem, !self.uiState.isEditingInline {
                         self.collapse()
                     }
                 }
@@ -500,10 +685,17 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         }
 
         guard let metrics = currentMetrics else { return }
-        let labelW = currentCollapsedLabelWidth()
-        let inTriggerZone = metrics.hoverTriggerRect(leadingLabelWidth: labelW).contains(pointer)
+        let widths = currentCollapsedSideWidths()
+        let inTriggerZone = metrics.hoverTriggerRect(
+            leadingLabelWidth: widths.leading,
+            trailingLabelWidth: widths.trailing
+        ).contains(pointer)
         if uiState.isHoveringTrigger != inTriggerZone {
             uiState.isHoveringTrigger = inTriggerZone
+            if inTriggerZone {
+                // Subtle tactile feedback only on entering the Dynamic Island; silent on exit.
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
         }
 
         guard mode == .hoverAndShortcut else { return }
@@ -517,9 +709,12 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
                     try? await Task.sleep(for: .milliseconds(dwellMs))
                     guard let self, !Task.isCancelled else { return }
                     self.hoverDwellTask = nil
-                    let currentW = self.currentCollapsedLabelWidth()
+                    let currentWidths = self.currentCollapsedSideWidths()
                     guard let latestMetrics = self.currentMetrics,
-                          latestMetrics.hoverTriggerRect(leadingLabelWidth: currentW).contains(NSEvent.mouseLocation) else {
+                          latestMetrics.hoverTriggerRect(
+                            leadingLabelWidth: currentWidths.leading,
+                            trailingLabelWidth: currentWidths.trailing
+                          ).contains(NSEvent.mouseLocation) else {
                         return
                     }
                     self.expand(source: .hover)

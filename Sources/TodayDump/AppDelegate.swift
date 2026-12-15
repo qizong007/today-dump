@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
+    private var reminderTimer: Timer?
     private enum StatusDotState: Equatable {
         case done
         case focused
@@ -39,8 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.updateStatusItemIcon()
             self?.panelController.refreshVisibilityAndPosition(animated: false)
         }
+        store.onReminderTriggered = { [weak self] reminder in
+            self?.panelController.triggerReminderPopOut(for: reminder)
+        }
         updateStatusItemIcon()
         installDayRolloverObservers()
+        startReminderTicker()
 
         if store.document.big3Items.isEmpty && store.document.inbox.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -119,68 +124,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .pending
         }
 
-        if !force && dotStates == lastIconSignature {
-            return
-        }
-        lastIconSignature = dotStates
+        if force || dotStates != lastIconSignature {
+            lastIconSignature = dotStates
 
-        let dotDiameter: CGFloat = 4.6
-        let spacing: CGFloat = 3.4
-        let totalContentWidth = CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
-        let width: CGFloat = 28
-        let height: CGFloat = 18
-        let startX = (width - totalContentWidth) / 2
+            let dotDiameter: CGFloat = 4.6
+            let spacing: CGFloat = 3.4
+            let totalContentWidth = CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
+            let width: CGFloat = 28
+            let height: CGFloat = 18
+            let startX = (width - totalContentWidth) / 2
 
-        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
-            let isDarkBar = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let centerY = rect.midY
+            let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+                let isDarkBar = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let centerY = rect.midY
 
-            for i in 0..<totalDots {
-                let x = startX + CGFloat(i) * (dotDiameter + spacing)
-                let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
+                for i in 0..<totalDots {
+                    let x = startX + CGFloat(i) * (dotDiameter + spacing)
+                    let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
 
-                switch dotStates[i] {
-                case .done:
-                    let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
-                    NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
-                    NSBezierPath(ovalIn: glowRect).fill()
+                    switch dotStates[i] {
+                    case .done:
+                        let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
+                        NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
+                        NSBezierPath(ovalIn: glowRect).fill()
 
-                    NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
-                    NSBezierPath(ovalIn: dotRect).fill()
+                        NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
+                        NSBezierPath(ovalIn: dotRect).fill()
 
-                case .focused:
-                    let glowRect = dotRect.insetBy(dx: -1.2, dy: -1.2)
-                    NSColor(calibratedRed: 0.96, green: 0.76, blue: 0.42, alpha: 0.38).setFill()
-                    NSBezierPath(ovalIn: glowRect).fill()
+                    case .focused:
+                        let glowRect = dotRect.insetBy(dx: -1.2, dy: -1.2)
+                        NSColor(calibratedRed: 0.96, green: 0.76, blue: 0.42, alpha: 0.38).setFill()
+                        NSBezierPath(ovalIn: glowRect).fill()
 
-                    NSColor(calibratedRed: 0.97, green: 0.77, blue: 0.42, alpha: 1.0).setFill()
-                    NSBezierPath(ovalIn: dotRect).fill()
+                        NSColor(calibratedRed: 0.97, green: 0.77, blue: 0.42, alpha: 1.0).setFill()
+                        NSBezierPath(ovalIn: dotRect).fill()
 
-                case .pending:
-                    let ringColor = isDarkBar
-                        ? NSColor.white.withAlphaComponent(0.62)
-                        : NSColor.black.withAlphaComponent(0.58)
-                    ringColor.setStroke()
-                    let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.55, dy: 0.55))
-                    path.lineWidth = 1.15
-                    path.stroke()
+                    case .pending:
+                        let ringColor = isDarkBar
+                            ? NSColor.white.withAlphaComponent(0.62)
+                            : NSColor.black.withAlphaComponent(0.58)
+                        ringColor.setStroke()
+                        let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.55, dy: 0.55))
+                        path.lineWidth = 1.15
+                        path.stroke()
 
-                case .empty:
-                    let dimColor = isDarkBar
-                        ? NSColor.white.withAlphaComponent(0.32)
-                        : NSColor.black.withAlphaComponent(0.28)
-                    dimColor.setFill()
-                    NSBezierPath(ovalIn: dotRect).fill()
+                    case .empty:
+                        let dimColor = isDarkBar
+                            ? NSColor.white.withAlphaComponent(0.32)
+                            : NSColor.black.withAlphaComponent(0.28)
+                        dimColor.setFill()
+                        NSBezierPath(ovalIn: dotRect).fill()
+                    }
                 }
+                return true
             }
-            return true
+            image.isTemplate = false
+            button.image = image
         }
-        image.isTemplate = false
-        button.image = image
 
         let doneCount = store.completedBig3Count
         let total = store.activeBig3Count
-        if let focused = items.first(where: { $0.isFocused && !$0.isDone }) {
+        if let activeReminder = store.primaryActiveReminder {
+            button.toolTip = "Today Dump · @\(activeReminder.reminderTime.formatted) \(activeReminder.text)"
+        } else if let focused = items.first(where: { $0.isFocused && !$0.isDone }) {
             button.toolTip = "Today Dump · \(focused.text)"
         } else {
             button.toolTip = total > 0 ? "Today Dump · Big 3 (\(doneCount)/\(total))" : "Today Dump"
@@ -292,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 472),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -325,8 +331,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.store.checkMidnightRollover()
+                self?.store.evaluateReminders(emitTrigger: true)
                 self?.panelController.refreshVisibilityAndPosition(animated: false)
             }
         }
+    }
+
+    private func startReminderTicker() {
+        reminderTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.store.checkMidnightRollover()
+                self.store.evaluateReminders(emitTrigger: true)
+            }
+        }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        reminderTimer = timer
     }
 }
