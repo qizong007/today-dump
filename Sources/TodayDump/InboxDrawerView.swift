@@ -50,10 +50,14 @@ struct InboxDrawerView: View {
         return isTodoMode
     }
 
-    private var shouldShowFilterBar: Bool {
+    private var hasMixedInboxKinds: Bool {
         let hasTodo = store.document.inbox.contains(where: { $0.kind == .todo })
         let hasNote = store.document.inbox.contains(where: { $0.kind == .note })
-        return (hasTodo && hasNote) || store.completedInboxTodoCount > 0 || store.document.inbox.count >= 4
+        return hasTodo && hasNote
+    }
+
+    private var shouldShowInboxToolbar: Bool {
+        hasMixedInboxKinds || store.completedInboxTodoCount > 0
     }
 
     var body: some View {
@@ -62,6 +66,11 @@ struct InboxDrawerView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: hasMixedInboxKinds) { _, isMixed in
+            if !isMixed && activeFilter != .all {
+                activeFilter = .all
+            }
+        }
         .onChange(of: captureText) { _, newValue in
             uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -689,24 +698,27 @@ struct InboxDrawerView: View {
 
     private var inboxSection: some View {
         VStack(spacing: 8) {
-            // Progressive disclosure: only show filter chrome when inbox actually needs filtering or cleanup
-            if shouldShowFilterBar {
+            // Only show filter pills (全部 / 待办 / 闪念) when BOTH todos and notes exist;
+            // if only todos exist and some are done, show only the quiet "清理已完成" action.
+            if shouldShowInboxToolbar {
                 HStack(spacing: 4) {
-                    ForEach(InboxFilter.allCases, id: \.self) { filter in
-                        Button {
-                            activeFilter = filter
-                        } label: {
-                            Text(t.filterLabel(filter))
-                                .font(.system(size: 11, weight: activeFilter == filter ? .medium : .regular))
-                                .foregroundStyle(activeFilter == filter ? Color.white.opacity(0.92) : Color.white.opacity(0.36))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    Capsule()
-                                        .fill(activeFilter == filter ? Color.white.opacity(0.10) : Color.clear)
-                                )
+                    if hasMixedInboxKinds {
+                        ForEach(InboxFilter.allCases, id: \.self) { filter in
+                            Button {
+                                activeFilter = filter
+                            } label: {
+                                Text(t.filterLabel(filter))
+                                    .font(.system(size: 11, weight: activeFilter == filter ? .medium : .regular))
+                                    .foregroundStyle(activeFilter == filter ? Color.white.opacity(0.92) : Color.white.opacity(0.36))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(activeFilter == filter ? Color.white.opacity(0.10) : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     Spacer()
@@ -720,7 +732,7 @@ struct InboxDrawerView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.38))
-                    } else {
+                    } else if hasMixedInboxKinds {
                         Text(t.itemCount(store.filteredInbox(activeFilter).count))
                             .font(.system(size: 10.5))
                             .monospacedDigit()
