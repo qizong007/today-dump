@@ -50,27 +50,12 @@ struct InboxDrawerView: View {
         return isTodoMode
     }
 
-    private var hasMixedInboxKinds: Bool {
-        let hasTodo = store.document.inbox.contains(where: { $0.kind == .todo })
-        let hasNote = store.document.inbox.contains(where: { $0.kind == .note })
-        return hasTodo && hasNote
-    }
-
-    private var shouldShowInboxToolbar: Bool {
-        hasMixedInboxKinds || store.completedInboxTodoCount > 0
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             morphingShell
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: hasMixedInboxKinds) { _, isMixed in
-            if !isMixed && activeFilter != .all {
-                activeFilter = .all
-            }
-        }
         .onChange(of: captureText) { _, newValue in
             uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -698,46 +683,41 @@ struct InboxDrawerView: View {
 
     private var inboxSection: some View {
         VStack(spacing: 8) {
-            // Only show filter pills (全部 / 待办 / 闪念) when BOTH todos and notes exist;
-            // if only todos exist and some are done, show only the quiet "清理已完成" action.
-            if shouldShowInboxToolbar {
-                HStack(spacing: 4) {
-                    if hasMixedInboxKinds {
-                        ForEach(InboxFilter.allCases, id: \.self) { filter in
-                            Button {
-                                activeFilter = filter
-                            } label: {
-                                Text(t.filterLabel(filter))
-                                    .font(.system(size: 11, weight: activeFilter == filter ? .medium : .regular))
-                                    .foregroundStyle(activeFilter == filter ? Color.white.opacity(0.92) : Color.white.opacity(0.36))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 2.5)
-                                    .background(
-                                        Capsule()
-                                            .fill(activeFilter == filter ? Color.white.opacity(0.10) : Color.clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
+            // Stable filter bar always visible above the stream — zero layout pop-in or surprise
+            HStack(spacing: 4) {
+                ForEach(InboxFilter.allCases, id: \.self) { filter in
+                    Button {
+                        activeFilter = filter
+                    } label: {
+                        Text(t.filterLabel(filter))
+                            .font(.system(size: 11, weight: activeFilter == filter ? .medium : .regular))
+                            .foregroundStyle(activeFilter == filter ? Color.white.opacity(0.92) : Color.white.opacity(0.36))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule()
+                                    .fill(activeFilter == filter ? Color.white.opacity(0.10) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                if store.completedInboxTodoCount > 0 {
+                    Button(t.clearCompleted) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            _ = store.clearCompletedInboxTodos()
                         }
                     }
-
-                    Spacer()
-
-                    if store.completedInboxTodoCount > 0 {
-                        Button(t.clearCompleted) {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                _ = store.clearCompletedInboxTodos()
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.38))
-                    } else if hasMixedInboxKinds {
-                        Text(t.itemCount(store.filteredInbox(activeFilter).count))
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.white.opacity(0.28))
-                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.38))
+                } else if !store.document.inbox.isEmpty {
+                    Text(t.itemCount(store.filteredInbox(activeFilter).count))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.28))
                 }
             }
 
