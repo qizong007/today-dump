@@ -18,8 +18,9 @@ final class DrawerUIState {
     var isHoveringTrigger: Bool = false
     var showArchiveView: Bool = false
     var hasActiveDraftText: Bool = false
+    var isDraggingItem: Bool = false
     var focusCaptureTrigger: Int = 0
-    var focusBig3SlotTrigger: (slot: Int, token: Int) = (0, 0)
+    var focusBig3IndexTrigger: (index: Int, token: Int) = (0, 0)
     var toggleCaptureModeTrigger: Int = 0
     var compactWidth: CGFloat = 250
     var compactHeight: CGFloat = 32
@@ -32,25 +33,31 @@ final class ObsidianDrawerPanel: NSPanel {
     var pinnedTargetFrame: NSRect?
     var allowsKeyActivation: Bool = false
     var onEscapeKey: (() -> Bool)?
+    var onTabKey: (() -> Bool)?
     var onCommandShortcut: ((NSEvent) -> Bool)?
 
     override var canBecomeKey: Bool { allowsKeyActivation }
     override var canBecomeMain: Bool { false }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        // Keep the top-bezel drawer flush against the physical top display edge (above the menu bar).
         pinnedTargetFrame ?? super.constrainFrameRect(frameRect, to: screen)
     }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
-            // Escape key (respecting active IME composition such as Chinese Pinyin)
-            if event.keyCode == 53 {
-                let isComposing = (firstResponder as? NSTextView)?.hasMarkedText() == true
-                if !isComposing, onEscapeKey?() == true {
-                    return
-                }
+            let isComposing = (firstResponder as? NSTextView)?.hasMarkedText() == true
+
+            // Escape key (respecting active IME composition)
+            if event.keyCode == 53, !isComposing, onEscapeKey?() == true {
+                return
             }
+
+            // Tab key (plain Tab without modifiers) switches Todo <-> Note cleanly
+            let cleanMods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if event.keyCode == 48, cleanMods.isEmpty, !isComposing, onTabKey?() == true {
+                return
+            }
+
             if event.modifierFlags.contains(.command), onCommandShortcut?(event) == true {
                 return
             }
@@ -87,7 +94,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     private let onOpenSettings: @MainActor () -> Void
     private let drawerWidth: CGFloat = 440
     private let earWidth: CGFloat = 14
-    private let expandedCanvasHeight: CGFloat = 560
+    private let expandedCanvasHeight: CGFloat = 580
 
     init(store: DumpStore, onOpenSettings: @escaping @MainActor () -> Void) {
         self.store = store
@@ -124,8 +131,11 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
     func expand(source: DrawerOpenSource) {
         hoverDwellTask?.cancel()
+        hoverDwellTask = nil
         hoverExitTask?.cancel()
+        hoverExitTask = nil
         collapseShrinkTask?.cancel()
+        collapseShrinkTask = nil
 
         store.checkMidnightRollover()
         store.reloadFromDisk(force: false)
@@ -143,32 +153,49 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             earWidth: earWidth
         )
 
-        panel.pinnedTargetFrame = expandedFrame
-        panel.setFrame(expandedFrame, display: true)
+        // Stage 1: Expand the transparent canvas window while SwiftUI is still in its exact collapsed silhouette.
+        // Zero visual jump: the top bar stays pixel-identical before springing open on the next frame.
+        let needsFrameResize = panel.frame != expandedFrame
+        if needsFrameResize {
+            panel.pinnedTargetFrame = expandedFrame
+            panel.setFrame(expandedFrame, display: false)
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+
         panel.allowsKeyActivation = true
         panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
 
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-            uiState.isExpanded = true
+        let triggerSpring: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.86, blendDuration: 0.08)) {
+                self.uiState.isExpanded = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                guard let self, self.uiState.isExpanded else { return }
+                self.panel.makeKey()
+                self.uiState.focusCaptureTrigger += 1
+            }
         }
 
-        // Focus capture input right after expansion settles
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, self.uiState.isExpanded else { return }
-            self.panel.makeKey()
-            self.uiState.focusCaptureTrigger += 1
+        if needsFrameResize {
+            DispatchQueue.main.async(execute: triggerSpring)
+        } else {
+            triggerSpring()
         }
     }
 
     func collapse() {
         hoverDwellTask?.cancel()
+        hoverDwellTask = nil
         hoverExitTask?.cancel()
+        hoverExitTask = nil
         collapseShrinkTask?.cancel()
+        collapseShrinkTask = nil
 
         guard uiState.isExpanded else { return }
 
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.90, blendDuration: 0.06)) {
             uiState.isExpanded = false
             uiState.showArchiveView = false
         }
@@ -240,6 +267,12 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             return true
         }
 
+        panel.onTabKey = { [weak self] in
+            guard let self, self.uiState.isExpanded, !self.uiState.showArchiveView else { return false }
+            self.uiState.toggleCaptureModeTrigger += 1
+            return true
+        }
+
         panel.onCommandShortcut = { [weak self] event in
             guard let self, self.uiState.isExpanded else { return false }
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -254,13 +287,13 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
                 self.uiState.toggleCaptureModeTrigger += 1
                 return true
             case "1":
-                self.uiState.focusBig3SlotTrigger = (0, self.uiState.focusBig3SlotTrigger.token + 1)
+                self.uiState.focusBig3IndexTrigger = (0, self.uiState.focusBig3IndexTrigger.token + 1)
                 return true
             case "2":
-                self.uiState.focusBig3SlotTrigger = (1, self.uiState.focusBig3SlotTrigger.token + 1)
+                self.uiState.focusBig3IndexTrigger = (1, self.uiState.focusBig3IndexTrigger.token + 1)
                 return true
             case "3":
-                self.uiState.focusBig3SlotTrigger = (2, self.uiState.focusBig3SlotTrigger.token + 1)
+                self.uiState.focusBig3IndexTrigger = (2, self.uiState.focusBig3IndexTrigger.token + 1)
                 return true
             default:
                 return false
@@ -345,7 +378,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     }
 
     private func handleGlobalClick(_ location: NSPoint) {
-        guard uiState.isExpanded, !uiState.isPinned else { return }
+        guard uiState.isExpanded, !uiState.isPinned, !uiState.isDraggingItem else { return }
         let activeDrawerRect = activeDrawerHitRect()
         if !activeDrawerRect.contains(location) {
             collapse()
@@ -357,23 +390,22 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         guard mode != .menuBarAndShortcut else { return }
 
         if uiState.isExpanded {
-            // Auto-collapse on pointer exit only when opened via hover, not pinned, and user isn't mid-draft
-            guard openSource == .hover, !uiState.isPinned, !uiState.hasActiveDraftText else {
+            guard openSource == .hover, !uiState.isPinned, !uiState.hasActiveDraftText, !uiState.isDraggingItem else {
                 hoverExitTask?.cancel()
                 hoverExitTask = nil
                 return
             }
 
-            let expandedHit = activeDrawerHitRect().insetBy(dx: -18, dy: -18)
+            let expandedHit = activeDrawerHitRect().insetBy(dx: -20, dy: -20)
             if expandedHit.contains(pointer) {
                 hoverExitTask?.cancel()
                 hoverExitTask = nil
             } else if hoverExitTask == nil {
                 hoverExitTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(260))
+                    try? await Task.sleep(for: .milliseconds(240))
                     guard let self, !Task.isCancelled else { return }
                     self.hoverExitTask = nil
-                    if self.uiState.isExpanded, !self.uiState.isPinned, !self.uiState.hasActiveDraftText {
+                    if self.uiState.isExpanded, !self.uiState.isPinned, !self.uiState.hasActiveDraftText, !self.uiState.isDraggingItem {
                         self.collapse()
                     }
                 }
@@ -381,7 +413,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             return
         }
 
-        // Follow pointer across multiple monitors while collapsed
+        // Follow pointer across multiple displays while collapsed
         if let screen = TopBezelGeometry.targetScreen(forPointer: pointer) {
             if currentScreen != screen {
                 applyScreenMetrics(screen)
@@ -398,8 +430,10 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         guard mode == .hoverAndShortcut else { return }
 
         if inTriggerZone {
-            if hoverDwellTask == nil {
-                let dwellMs = max(80, min(600, store.settings.hoverDwellMilliseconds))
+            let dwellMs = max(0, min(400, store.settings.hoverDwellMilliseconds))
+            if dwellMs == 0 {
+                expand(source: .hover)
+            } else if hoverDwellTask == nil {
                 hoverDwellTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(dwellMs))
                     guard let self, !Task.isCancelled else { return }
@@ -419,9 +453,8 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
     private func activeDrawerHitRect() -> NSRect {
         guard let metrics = currentMetrics else { return panel.frame }
-        // Generous hit rect matching the visible drawer box inside the panel
         let width = drawerWidth + earWidth * 2
-        let height: CGFloat = 520
+        let height: CGFloat = 540
         return NSRect(
             x: metrics.screenFrame.midX - width / 2,
             y: metrics.screenFrame.maxY - height,
@@ -433,10 +466,9 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowDidResignKey(_ notification: Notification) {
-        if uiState.isExpanded && !uiState.isPinned {
-            // Delay slightly so clicks on internal popovers/buttons don't race
+        if uiState.isExpanded && !uiState.isPinned && !uiState.isDraggingItem {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self, self.uiState.isExpanded, !self.uiState.isPinned else { return }
+                guard let self, self.uiState.isExpanded, !self.uiState.isPinned, !self.uiState.isDraggingItem else { return }
                 if !self.panel.isKeyWindow {
                     self.collapse()
                 }

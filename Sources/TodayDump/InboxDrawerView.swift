@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TodayDumpCore
+import UniformTypeIdentifiers
 
 struct InboxDrawerView: View {
     @Bindable var store: DumpStore
@@ -13,16 +14,23 @@ struct InboxDrawerView: View {
     let onOpenSettings: () -> Void
 
     @State private var captureText: String = ""
-    @State private var forceTodoMode: Bool = false
+    /// Default capture mode is Todo; press Tab to toggle Todo <-> Note.
+    @State private var isTodoMode: Bool = true
     @State private var activeFilter: InboxFilter = .all
-    @State private var big3Drafts: [String] = ["", "", ""]
-    @State private var editingBig3Slot: Int? = nil
+
+    @State private var newBig3Text: String = ""
+    @State private var isAddingBig3Inline: Bool = false
+    @State private var editingBig3ID: UUID? = nil
+    @State private var editingBig3Text: String = ""
+    @State private var draggingBig3ID: UUID? = nil
+
     @State private var hoveringInboxID: UUID? = nil
-    @State private var hoveringBig3Slot: Int? = nil
+    @State private var hoveringBig3ID: UUID? = nil
 
     enum FocusTarget: Hashable {
         case capture
-        case big3(Int)
+        case newBig3
+        case editBig3(UUID)
     }
     @FocusState private var focusTarget: FocusTarget?
 
@@ -31,12 +39,15 @@ struct InboxDrawerView: View {
     private let obsidianBlack = Color(red: 0.02, green: 0.02, blue: 0.025)
 
     private var effectiveTodoMode: Bool {
-        forceTodoMode || CaptureParser.detectsTodoPrefix(captureText)
+        if !isTodoMode && CaptureParser.detectsTodoPrefix(captureText) {
+            return true
+        }
+        return isTodoMode
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            shellView
+            morphingShell
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -47,88 +58,135 @@ struct InboxDrawerView: View {
             focusTarget = .capture
         }
         .onChange(of: uiState.toggleCaptureModeTrigger) { _, _ in
-            forceTodoMode.toggle()
+            withAnimation(.easeOut(duration: 0.14)) {
+                isTodoMode.toggle()
+            }
             focusTarget = .capture
         }
-        .onChange(of: uiState.focusBig3SlotTrigger.token) { _, _ in
-            let slot = uiState.focusBig3SlotTrigger.slot
-            if store.document.big3Slots[slot] == nil {
-                focusTarget = .big3(slot)
-            } else {
-                let completed = store.toggleBig3Slot(slot)
+        .onChange(of: uiState.focusBig3IndexTrigger.token) { _, _ in
+            let idx = uiState.focusBig3IndexTrigger.index
+            if store.document.big3Items.indices.contains(idx) {
+                let completed = store.toggleBig3(at: idx)
                 if completed { performCompletionFeedback() }
+            } else if store.canAddBig3 {
+                isAddingBig3Inline = true
+                focusTarget = .newBig3
             }
         }
         .onChange(of: uiState.isExpanded) { _, expanded in
             if !expanded {
                 focusTarget = nil
-                editingBig3Slot = nil
+                editingBig3ID = nil
+                isAddingBig3Inline = false
+                draggingBig3ID = nil
+                uiState.isDraggingItem = false
             }
         }
     }
 
-    // MARK: - Outer Obsidian Shell
+    // MARK: - Unified Fluid Morphing Obsidian Shell (Zero View-Swap Flash)
 
-    @ViewBuilder
-    private var shellView: some View {
+    private var morphingShell: some View {
         let shape = DrawerSilhouetteShape(
             topCornerRadius: uiState.isExpanded ? earWidth : 10,
             bottomCornerRadius: uiState.isExpanded ? 22 : 12
         )
+        let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : uiState.compactWidth
 
-        ZStack(alignment: .top) {
-            if uiState.isExpanded {
-                expandedContent
-                    .padding(.horizontal, earWidth)
-                    .frame(width: drawerWidth + earWidth * 2)
-                    .background(obsidianBlack)
-                    .clipShape(shape)
-                    .overlay(
-                        shape
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.05),
-                                        Color.white.opacity(0.10),
-                                        Color.white.opacity(0.06)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.6
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(0.55), radius: 26, x: 0, y: 14)
-            } else {
+        return VStack(spacing: 0) {
+            // Top bar seamlessly transitions between collapsed ambient strip and expanded bezel header
+            ZStack {
                 collapsedTopStrip
-                    .frame(width: uiState.compactWidth, height: uiState.compactHeight)
-                    .background(obsidianBlack)
-                    .clipShape(shape)
-                    .overlay(
-                        shape
-                            .strokeBorder(
-                                Color.white.opacity(uiState.isHoveringTrigger ? 0.14 : 0.04),
-                                lineWidth: 0.5
-                            )
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        onRequestExpand()
+                    .opacity(uiState.isExpanded ? 0 : 1)
+                    .allowsHitTesting(!uiState.isExpanded)
+
+                bezelHeader
+                    .padding(.horizontal, earWidth)
+                    .opacity(uiState.isExpanded ? 1 : 0)
+                    .allowsHitTesting(uiState.isExpanded)
+            }
+            .frame(height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
+
+            // Smoothly unfolding drawer body (remains inside the same clipped silhouette)
+            if uiState.isExpanded {
+                VStack(spacing: 0) {
+                    if uiState.showArchiveView {
+                        archiveView
+                            .transition(.opacity)
+                    } else {
+                        mainInboxView
+                            .transition(.opacity)
                     }
+
+                    footerBar
+                }
+                .padding(.horizontal, earWidth)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .top)),
+                        removal: .opacity
+                    )
+                )
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: uiState.isExpanded)
+        .frame(width: targetWidth, alignment: .top)
+        .background(obsidianBlack)
+        .clipShape(shape)
+        .overlay(
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(uiState.isExpanded ? 0.05 : (uiState.isHoveringTrigger ? 0.14 : 0.04)),
+                            Color.white.opacity(uiState.isExpanded ? 0.10 : 0.04),
+                            Color.white.opacity(uiState.isExpanded ? 0.06 : 0.04)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.6
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(uiState.isExpanded ? 0.56 : 0.22),
+            radius: uiState.isExpanded ? 26 : 6,
+            x: 0,
+            y: uiState.isExpanded ? 14 : 2
+        )
+        .overlay(alignment: .bottom) {
+            if uiState.isExpanded, let message = store.transientMessage {
+                Text(message)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(Color(red: 0.12, green: 0.13, blue: 0.16))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                    )
+                    .padding(.bottom, 36)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !uiState.isExpanded {
+                onRequestExpand()
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: store.transientMessage)
+        .animation(.spring(response: 0.26, dampingFraction: 0.88), value: uiState.showArchiveView)
     }
 
     // MARK: - Collapsed Ambient Top Strip
 
     private var collapsedTopStrip: some View {
         HStack(spacing: 0) {
-            // Left ear
             HStack(spacing: 5) {
                 if !uiState.hasCameraHousing {
                     Text("Today")
-                        .font(.system(size: 10.5, weight: .medium, design: .default))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.52))
                 } else if uiState.isHoveringTrigger {
                     Circle()
@@ -140,13 +198,11 @@ struct InboxDrawerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 18)
 
-            // Center spacer matching top camera housing
             if uiState.hasCameraHousing {
                 Spacer()
                     .frame(width: max(uiState.cameraHousingWidth - 16, 120))
             }
 
-            // Right ear — 3 ambient dots for Big 3
             HStack(spacing: 5) {
                 if store.settings.showAmbientDots {
                     ambientBig3Dots
@@ -157,57 +213,28 @@ struct InboxDrawerView: View {
         }
     }
 
+    /// Lights up dot-by-dot as Big 3 items are completed.
     private var ambientBig3Dots: some View {
-        HStack(spacing: 4.5) {
-            ForEach(0..<3, id: \.self) { idx in
-                let slot = store.document.big3Slots[idx]
+        let items = store.document.big3Items
+        let dotCount = items.isEmpty ? 3 : items.count
+
+        return HStack(spacing: 4.5) {
+            ForEach(0..<dotCount, id: \.self) { idx in
+                let isDone = idx < items.count ? items[idx].isDone : false
+                let isActive = idx < items.count
+
                 Circle()
-                    .fill(dotColor(for: slot))
-                    .frame(width: 5.5, height: 5.5)
-                    .shadow(color: (slot?.isDone == true) ? doneGreen.opacity(0.6) : .clear, radius: 3)
-            }
-        }
-    }
-
-    private func dotColor(for slot: Big3Item?) -> Color {
-        guard let slot else { return Color.white.opacity(0.16) }
-        return slot.isDone ? doneGreen : accentGold.opacity(0.72)
-    }
-
-    // MARK: - Expanded Drawer Content
-
-    private var expandedContent: some View {
-        VStack(spacing: 0) {
-            bezelHeader
-
-            if uiState.showArchiveView {
-                archiveView
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
-            } else {
-                mainInboxView
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
-            }
-
-            footerBar
-        }
-        .overlay(alignment: .bottom) {
-            if let message = store.transientMessage {
-                Text(message)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(Color(red: 0.12, green: 0.13, blue: 0.16))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                    .fill(
+                        isDone
+                            ? doneGreen
+                            : (isActive ? Color.white.opacity(0.28) : Color.white.opacity(0.14))
                     )
-                    .padding(.bottom, 34)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .frame(width: 5.5, height: 5.5)
+                    .shadow(color: isDone ? doneGreen.opacity(0.75) : .clear, radius: 3.5)
+                    .scaleEffect(isDone ? 1.08 : 1.0)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isDone)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: store.transientMessage)
-        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: uiState.showArchiveView)
     }
 
     // MARK: - Top Bezel Header
@@ -215,7 +242,7 @@ struct InboxDrawerView: View {
     private var bezelHeader: some View {
         HStack(spacing: 8) {
             Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                     uiState.showArchiveView.toggle()
                 }
             } label: {
@@ -280,7 +307,6 @@ struct InboxDrawerView: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: max(uiState.compactHeight, 34))
     }
 
     // MARK: - Main Inbox Body
@@ -326,7 +352,7 @@ struct InboxDrawerView: View {
             Spacer()
 
             Button("结转今日") {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                     store.acceptMorningCarryover()
                 }
             }
@@ -360,210 +386,291 @@ struct InboxDrawerView: View {
         )
     }
 
-    // MARK: - Section 1: Big 3 Crown
+    // MARK: - Section 1: Big 3 Crown (1...3 Dynamic, Draggable, No Empty Slots)
 
     private var big3Section: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("BIG 3")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(1.1)
                     .foregroundStyle(accentGold.opacity(0.88))
 
+                if !store.document.big3Items.isEmpty {
+                    Text("\(store.completedBig3Count) / \(store.activeBig3Count)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.32))
+                }
+
                 Spacer()
 
-                Text("\(store.completedBig3Count) / \(max(store.activeBig3Count, 3))")
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.32))
+                if store.document.big3Items.isEmpty, !store.previousDayBig3Candidates.isEmpty {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            _ = store.fillBig3FromPreviousDay()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("沿用昨天 (\(store.previousDayBig3Candidates.count))")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(accentGold.opacity(0.92))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(accentGold.opacity(0.13)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("用上一天的 Big 3 填充今天")
+                }
+
+                if !store.document.big3Items.isEmpty && store.canAddBig3 {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isAddingBig3Inline.toggle()
+                        }
+                        if isAddingBig3Inline {
+                            focusTarget = .newBig3
+                        }
+                    } label: {
+                        Image(systemName: isAddingBig3Inline ? "minus" : "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color.white.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("新增一项 Big 3（最多 3 项，也可直接从下方 Pin 上来）")
+                }
             }
 
-            VStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { index in
-                    big3SlotRow(index: index)
+            if store.document.big3Items.isEmpty {
+                // Single calm starter input — never 3 empty boxes begging to be filled
+                big3QuickAddRow(placeholder: "定下今天最重要的事…（也可从下方 Pin 任意待办或闪念）")
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(Array(store.document.big3Items.enumerated()), id: \.element.id) { index, item in
+                        big3ItemRow(item: item, index: index)
+                            .onDrag {
+                                draggingBig3ID = item.id
+                                uiState.isDraggingItem = true
+                                return NSItemProvider(object: item.id.uuidString as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.text],
+                                delegate: Big3ReorderDropDelegate(
+                                    targetID: item.id,
+                                    draggingID: $draggingBig3ID,
+                                    isDraggingFlag: Binding(
+                                        get: { uiState.isDraggingItem },
+                                        set: { uiState.isDraggingItem = $0 }
+                                    ),
+                                    onMove: { fromID, toID in
+                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                            store.moveBig3(fromID: fromID, toID: toID)
+                                        }
+                                    }
+                                )
+                            )
+                    }
+
+                    if isAddingBig3Inline && store.canAddBig3 {
+                        big3QuickAddRow(placeholder: "再加一项今日重点…（回车添加，最多 3 项）")
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func big3SlotRow(index: Int) -> some View {
-        let slot = store.document.big3Slots[index]
-        let isHovered = hoveringBig3Slot == index
+    private func big3QuickAddRow(placeholder: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 10))
+                .foregroundStyle(accentGold.opacity(0.55))
+                .frame(width: 14)
 
-        if let item = slot {
-            HStack(spacing: 9) {
-                Text("0\(index + 1)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(accentGold.opacity(0.5))
-                    .frame(width: 16)
-
-                Button {
-                    let completed = store.toggleBig3Slot(index)
-                    if completed { performCompletionFeedback() }
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(
-                                item.isDone ? doneGreen : accentGold.opacity(0.6),
-                                lineWidth: 1.5
-                            )
-                            .background(Circle().fill(item.isDone ? doneGreen : Color.clear))
-                            .frame(width: 16, height: 16)
-
-                        if item.isDone {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color.black)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if editingBig3Slot == index {
-                    TextField("", text: $big3Drafts[index])
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.white.opacity(0.94))
-                        .focused($focusTarget, equals: .big3(index))
-                        .onSubmit {
-                            store.setBig3Slot(index, text: big3Drafts[index])
-                            editingBig3Slot = nil
-                            focusTarget = .capture
-                        }
-                } else {
-                    Text(item.text)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.93))
-                        .strikethrough(item.isDone, color: Color.white.opacity(0.28))
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            big3Drafts[index] = item.text
-                            editingBig3Slot = index
-                            focusTarget = .big3(index)
-                        }
-                }
-
-                if isHovered && editingBig3Slot != index {
-                    HStack(spacing: 3) {
-                        Button {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-                                store.demoteBig3Slot(index)
-                            }
-                        } label: {
-                            Text("↓ Inbox")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.58))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("退回到 Inbox")
-
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.clearBig3Slot(index)
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.42))
-                                .frame(width: 20, height: 20)
-                        }
-                        .buttonStyle(.plain)
-                        .help("移除")
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(isHovered ? 0.075 : 0.045))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.white.opacity(isHovered ? 0.10 : 0.045), lineWidth: 0.5)
-                    )
+            TextField(
+                "",
+                text: $newBig3Text,
+                prompt: Text(placeholder).foregroundStyle(Color.white.opacity(0.28))
             )
-            .onHover { hovering in
-                hoveringBig3Slot = hovering ? index : (hoveringBig3Slot == index ? nil : hoveringBig3Slot)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .foregroundStyle(Color.white.opacity(0.92))
+            .focused($focusTarget, equals: .newBig3)
+            .onSubmit {
+                if store.addBig3(text: newBig3Text) {
+                    newBig3Text = ""
+                    isAddingBig3Inline = false
+                    focusTarget = .capture
+                }
             }
-        } else {
-            HStack(spacing: 9) {
-                Text("0\(index + 1)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(accentGold.opacity(0.34))
-                    .frame(width: 16)
-
-                TextField(
-                    "",
-                    text: $big3Drafts[index],
-                    prompt: Text("今天最重要的第 \(index + 1) 件事…")
-                        .foregroundStyle(Color.white.opacity(0.24))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            focusTarget == .newBig3 ? accentGold.opacity(0.42) : Color.white.opacity(0.08),
+                            lineWidth: 0.6
+                        )
                 )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .focused($focusTarget, equals: .big3(index))
-                .onSubmit {
-                    if store.setBig3Slot(index, text: big3Drafts[index]) {
-                        big3Drafts[index] = ""
+        )
+    }
+
+    private func big3ItemRow(item: Big3Item, index: Int) -> some View {
+        let isHovered = hoveringBig3ID == item.id
+        let isBeingDragged = draggingBig3ID == item.id
+
+        return HStack(spacing: 8) {
+            // Subtle drag handle + priority index
+            ZStack {
+                if isHovered && store.activeBig3Count > 1 {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.38))
+                } else {
+                    Text("0\(index + 1)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accentGold.opacity(0.52))
+                }
+            }
+            .frame(width: 16)
+
+            Button {
+                let completed = store.toggleBig3(id: item.id)
+                if completed { performCompletionFeedback() }
+            } label: {
+                ZStack {
+                    Circle()
+                        .strokeBorder(
+                            item.isDone ? doneGreen : accentGold.opacity(0.62),
+                            lineWidth: 1.5
+                        )
+                        .background(Circle().fill(item.isDone ? doneGreen : Color.clear))
+                        .frame(width: 16, height: 16)
+
+                    if item.isDone {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.black)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            if editingBig3ID == item.id {
+                TextField("", text: $editingBig3Text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .focused($focusTarget, equals: .editBig3(item.id))
+                    .onSubmit {
+                        store.updateBig3(id: item.id, text: editingBig3Text)
+                        editingBig3ID = nil
                         focusTarget = .capture
                     }
+            } else {
+                Text(item.text)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.93))
+                    .strikethrough(item.isDone, color: Color.white.opacity(0.28))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        editingBig3Text = item.text
+                        editingBig3ID = item.id
+                        focusTarget = .editBig3(item.id)
+                    }
+            }
+
+            if isHovered && editingBig3ID != item.id {
+                HStack(spacing: 3) {
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                            store.unpinBig3ToInbox(id: item.id)
+                        }
+                    } label: {
+                        Image(systemName: "pin.slash")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .frame(width: 22, height: 20)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消置顶，退回 Inbox")
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            store.removeBig3(id: item.id)
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.42))
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help("移除")
                 }
+                .transition(.opacity)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        style: StrokeStyle(lineWidth: 0.6, dash: [4, 3])
-                    )
-                    .foregroundStyle(
-                        focusTarget == .big3(index)
-                            ? accentGold.opacity(0.45)
-                            : Color.white.opacity(isHovered ? 0.18 : 0.10)
-                    )
-            )
-            .onHover { hovering in
-                hoveringBig3Slot = hovering ? index : (hoveringBig3Slot == index ? nil : hoveringBig3Slot)
-            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.075 : 0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isBeingDragged ? accentGold.opacity(0.45) : Color.white.opacity(isHovered ? 0.10 : 0.045),
+                            lineWidth: isBeingDragged ? 1.0 : 0.5
+                        )
+                )
+        )
+        .opacity(isBeingDragged ? 0.72 : 1.0)
+        .onHover { hovering in
+            hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
         }
     }
 
-    // MARK: - Section 2: Unified Inbox
+    // MARK: - Section 2: Unified Inbox (Default Todo, Tab to Toggle)
 
     private var inboxSection: some View {
         VStack(spacing: 9) {
-            // Single zero-friction capture input
             HStack(spacing: 8) {
                 Button {
-                    forceTodoMode.toggle()
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        isTodoMode.toggle()
+                    }
                     focusTarget = .capture
                 } label: {
                     Text(effectiveTodoMode ? "Todo" : "Note")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.58))
+                        .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.08))
+                                .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.09))
                         )
                 }
                 .buttonStyle(.plain)
-                .help("切换闪念 / 待办 (⌘T)")
+                .help("按 Tab 切换 Todo / Note")
 
                 TextField(
                     "",
                     text: $captureText,
-                    prompt: Text("随时倾倒想法… 输入 [] 自动变待办")
+                    prompt: Text(effectiveTodoMode ? "记一条待办… 按 Tab 切闪念，回车落袋" : "记一条闪念… 按 Tab 切待办，回车落袋")
                         .foregroundStyle(Color.white.opacity(0.28)),
                     axis: .vertical
                 )
@@ -590,7 +697,6 @@ struct InboxDrawerView: View {
                     )
             )
 
-            // Whisper-quiet filter row
             if !store.document.inbox.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(InboxFilter.allCases, id: \.self) { filter in
@@ -631,7 +737,6 @@ struct InboxDrawerView: View {
                 }
             }
 
-            // Stream list
             let items = store.filteredInbox(activeFilter)
             if items.isEmpty {
                 emptyStreamPlaceholder
@@ -651,7 +756,7 @@ struct InboxDrawerView: View {
 
     private var emptyStreamPlaceholder: some View {
         HStack(spacing: 6) {
-            Text(store.document.inbox.isEmpty ? "大脑已清空。想到什么，直接打字回车。" : "当前筛选下为空")
+            Text(store.document.inbox.isEmpty ? "大脑已清空。直接打字回车落袋，按 Tab 切换 Todo / Note。" : "当前筛选下为空")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.white.opacity(0.26))
         }
@@ -703,29 +808,34 @@ struct InboxDrawerView: View {
 
             if isHovered {
                 HStack(spacing: 3) {
-                    if item.kind == .todo {
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                _ = store.promoteInboxItemToBig3(item.id)
-                            }
-                        } label: {
-                            Text("↑ Big 3")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(accentGold)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
+                    // Both Todo and Note can be pinned straight into Big 3
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            _ = store.pinInboxItemToBig3(item.id)
                         }
-                        .buttonStyle(.plain)
-                        .help("晋升为今日 Big 3")
-                    } else {
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8.5))
+                            Text("Big 3")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(accentGold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Pin 到今日 Big 3")
+
+                    if item.kind == .note {
                         Button {
                             store.convertNoteToTodo(item.id)
                         } label: {
                             Text("转 Todo")
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.65))
-                                .padding(.horizontal, 6)
+                                .foregroundStyle(Color.white.opacity(0.62))
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
                         }
@@ -790,7 +900,7 @@ struct InboxDrawerView: View {
                     Text("尚无历史归档")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.48))
-                    Text("开启按日文件夹模式后，每天的 YYYY-MM-DD.md 会直接显示在这里，可直接与 Obsidian 双向同步。")
+                    Text("按日文件夹模式下，每天的 YYYY-MM-DD.md 会直接显示在这里。")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.28))
                         .multilineTextAlignment(.center)
@@ -863,9 +973,9 @@ struct InboxDrawerView: View {
 
     private var footerBar: some View {
         HStack(spacing: 8) {
-            obsidianFooterIndicator
+            storageFooterIndicator
             Spacer()
-            Text("⌘T 切换 · ↵ 落袋 · Esc 收起")
+            Text("Tab 切 Todo/Note · ↵ 落袋 · Esc 收起")
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.white.opacity(0.26))
         }
@@ -879,16 +989,21 @@ struct InboxDrawerView: View {
     }
 
     @ViewBuilder
-    private var obsidianFooterIndicator: some View {
+    private var storageFooterIndicator: some View {
         switch store.syncStatus {
         case .ready(let fileName):
             Button {
                 onOpenSettings()
             } label: {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(doneGreen.opacity(0.85))
-                        .frame(width: 5, height: 5)
+                    if let vault = store.detectedObsidianVault {
+                        ObsidianGemIcon(size: 11)
+                            .help("已自动识别 Vault：\(vault.vaultName)")
+                    } else {
+                        Circle()
+                            .fill(doneGreen.opacity(0.8))
+                            .frame(width: 5, height: 5)
+                    }
                     Text(fileName)
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.white.opacity(0.42))
@@ -896,16 +1011,20 @@ struct InboxDrawerView: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("当前唯一 Markdown 数据源：\(store.activeMarkdownFileURL.path)")
+            .help("当前 Markdown 文件：\(store.activeMarkdownFileURL.path)")
 
         case .reloadedFromDisk:
             Button {
                 onOpenSettings()
             } label: {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(accentGold.opacity(0.9))
-                        .frame(width: 5, height: 5)
+                    if store.detectedObsidianVault != nil {
+                        ObsidianGemIcon(size: 11)
+                    } else {
+                        Circle()
+                            .fill(accentGold.opacity(0.9))
+                            .frame(width: 5, height: 5)
+                    }
                     Text("已同步外部改动")
                         .font(.system(size: 10.5))
                         .foregroundStyle(accentGold.opacity(0.85))
@@ -934,9 +1053,8 @@ struct InboxDrawerView: View {
     // MARK: - Actions & Tactile Feedback
 
     private func submitCapture() {
-        guard store.capture(captureText, forceTodo: forceTodoMode) != nil else { return }
+        guard store.capture(captureText, forceTodo: isTodoMode) != nil else { return }
         captureText = ""
-        forceTodoMode = false
         uiState.hasActiveDraftText = false
     }
 
@@ -949,4 +1067,28 @@ struct InboxDrawerView: View {
             }
         }
     }
+}
+
+private struct Big3ReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggingID: UUID?
+    @Binding var isDraggingFlag: Bool
+    let onMove: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let sourceID = draggingID, sourceID != targetID else { return }
+        onMove(sourceID, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        isDraggingFlag = false
+        return true
+    }
+
+    func dropExited(info: DropInfo) {}
 }

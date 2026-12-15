@@ -4,9 +4,9 @@ import Testing
 
 @Suite("CaptureParser")
 struct CaptureParserTests {
-    @Test("Plain text becomes a Quick Note")
+    @Test("Plain text becomes a Quick Note when forceTodo is false")
     func plainTextIsNote() {
-        let parsed = CaptureParser.parse("好的设计是做减法")
+        let parsed = CaptureParser.parse("好的设计是做减法", forceTodo: false)
         #expect(parsed == ParsedCapture(kind: .note, text: "好的设计是做减法", isDone: false))
     }
 
@@ -35,11 +35,39 @@ struct CaptureParserTests {
     }
 }
 
+@Suite("ObsidianVaultDetector")
+struct ObsidianVaultDetectorTests {
+    @Test("Detects enclosing .obsidian Vault for nested folders and single .md files")
+    func detectsParentVault() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vault-detect-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let vaultRoot = root.appendingPathComponent("MySecondBrain", isDirectory: true)
+        let obsidianDir = vaultRoot.appendingPathComponent(".obsidian", isDirectory: true)
+        let nestedDir = vaultRoot.appendingPathComponent("Daily/2026/Dump", isDirectory: true)
+        try FileManager.default.createDirectory(at: obsidianDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let detectedFromFolder = ObsidianVaultDetector.detectVault(containing: nestedDir.path)
+        #expect(detectedFromFolder?.vaultName == "MySecondBrain")
+
+        let mdFile = nestedDir.appendingPathComponent("Inbox.md")
+        try "# Inbox".write(to: mdFile, atomically: true, encoding: .utf8)
+        let detectedFromFile = ObsidianVaultDetector.detectVault(containing: mdFile.path)
+        #expect(detectedFromFile?.vaultName == "MySecondBrain")
+
+        let plainFolder = root.appendingPathComponent("PlainNotes", isDirectory: true)
+        try FileManager.default.createDirectory(at: plainFolder, withIntermediateDirectories: true)
+        #expect(ObsidianVaultDetector.detectVault(containing: plainFolder.path) == nil)
+    }
+}
+
 @Suite("MarkdownDocumentCodec")
 struct MarkdownDocumentCodecTests {
-    @Test("Round-trips Big 3, Tasks, multi-line Notes while preserving Obsidian frontmatter and extra sections")
-    func preservesObsidianUserSections() {
-        let existingObsidianNote = """
+    @Test("Round-trips Big 3, Tasks, multi-line Notes while preserving custom frontmatter and extra sections")
+    func preservesCustomSections() {
+        let existingNote = """
         ---
         date: 2026-12-14
         tags: [daily, inbox]
@@ -48,7 +76,7 @@ struct MarkdownDocumentCodecTests {
         # 我的每日收集箱
 
         ## Big 3
-        - [x] 打磨刘海交互
+        - [x] 打磨展开动画
         - [ ] 完成 Markdown 双向同步
 
         ## Tasks
@@ -56,25 +84,25 @@ struct MarkdownDocumentCodecTests {
 
         ## Notes
         - `09:30` 只保留一份纯 Markdown
-          支持在 Obsidian 里直接编辑
+          支持外部编辑器直接编辑
 
         ## Journal
         今天想明白了一件事：[[少即是多]]。
         """
 
-        let parsed = MarkdownDocumentCodec.parse(existingObsidianNote, fallbackDateKey: "2026-12-14")
+        let parsed = MarkdownDocumentCodec.parse(existingNote, fallbackDateKey: "2026-12-14")
         #expect(parsed.dateKey == "2026-12-14")
-        #expect(parsed.big3Slots[0]?.text == "打磨刘海交互")
-        #expect(parsed.big3Slots[0]?.isDone == true)
-        #expect(parsed.big3Slots[1]?.text == "完成 Markdown 双向同步")
-        #expect(parsed.big3Slots[2] == nil)
+        #expect(parsed.big3Items.count == 2)
+        #expect(parsed.big3Items[0].text == "打磨展开动画")
+        #expect(parsed.big3Items[0].isDone == true)
+        #expect(parsed.big3Items[1].text == "完成 Markdown 双向同步")
 
         let tasks = parsed.inbox.filter { $0.kind == .todo }
         let notes = parsed.inbox.filter { $0.kind == .note }
         #expect(tasks.count == 1)
         #expect(tasks[0].text == "检查快捷键冲突")
         #expect(notes.count == 1)
-        #expect(notes[0].text == "只保留一份纯 Markdown\n支持在 Obsidian 里直接编辑")
+        #expect(notes[0].text == "只保留一份纯 Markdown\n支持外部编辑器直接编辑")
         #expect(parsed.extraTrailingContent?.contains("## Journal") == true)
         #expect(parsed.extraTrailingContent?.contains("[[少即是多]]") == true)
 
@@ -99,33 +127,43 @@ struct DumpStoreTests {
         return (settingsDir, notesDir)
     }
 
-    @Test("Big 3 enforces hard cap of 3 items and supports promote/demote")
-    func big3HardCapAndPromotion() throws {
+    @Test("Big 3 is dynamic (1...3), supports drag reorder and pinning both Todo & Note")
+    func big3DynamicReorderAndPinning() throws {
         let (settingsDir, notesDir) = try makeTempPair()
         defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
 
         let settings = AppSettings(storageMode: .dailyFolder, storagePath: notesDir.path)
         let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings)
 
-        #expect(store.setBig3Slot(0, text: "第一件大事"))
-        #expect(store.setBig3Slot(1, text: "第二件大事"))
+        #expect(store.addBig3(text: "第一件大事"))
+        #expect(store.activeBig3Count == 1)
 
-        let todo1 = try #require(store.capture("[] 第三件大事"))
-        let todo2 = try #require(store.capture("[] 第四件不能挤进去"))
+        // Default capture is Todo; forceTodo: false creates Note
+        let todoItem = try #require(store.capture("第二件待办"))
+        #expect(todoItem.kind == .todo)
+        let noteItem = try #require(store.capture("一条重要闪念", forceTodo: false))
+        #expect(noteItem.kind == .note)
+        let fourthItem = try #require(store.capture("第四项不能挤进去"))
 
-        #expect(store.promoteInboxItemToBig3(todo1.id) == .promoted(slotIndex: 2))
+        #expect(store.pinInboxItemToBig3(todoItem.id) == .pinned(index: 1))
+        #expect(store.pinInboxItemToBig3(noteItem.id) == .pinned(index: 2))
         #expect(store.activeBig3Count == 3)
+        #expect(store.pinInboxItemToBig3(fourthItem.id) == .full)
 
-        #expect(store.promoteInboxItemToBig3(todo2.id) == .full)
-        #expect(store.document.inbox.contains(where: { $0.id == todo2.id }))
+        // Drag-reorder item 2 to position 0
+        let lastID = store.document.big3Items[2].id
+        let firstID = store.document.big3Items[0].id
+        store.moveBig3(fromID: lastID, toID: firstID)
+        #expect(store.document.big3Items[0].text == "一条重要闪念")
 
-        store.demoteBig3Slot(1)
+        // Unpinning returns the pinned Note back to Inbox as a Note
+        store.unpinBig3ToInbox(id: lastID)
         #expect(store.activeBig3Count == 2)
-        #expect(store.document.inbox.first?.text == "第二件大事")
-        #expect(store.document.inbox.first?.kind == .todo)
+        #expect(store.document.inbox.first?.text == "一条重要闪念")
+        #expect(store.document.inbox.first?.kind == .note)
     }
 
-    @Test("Writes ONLY a single Markdown file and supports two-way reload from Obsidian edits")
+    @Test("Writes ONLY a single Markdown file and supports two-way reload from external edits")
     func singleMarkdownSourceAndTwoWaySync() throws {
         let (settingsDir, notesDir) = try makeTempPair()
         defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
@@ -142,17 +180,15 @@ struct DumpStoreTests {
             nowProvider: { fixedDate }
         )
 
-        store.setBig3Slot(0, text: "发布 Today Dump")
-        store.capture("极简不是简陋")
-        store.capture("[] 推送到 GitHub")
+        store.addBig3(text: "发布 Today Dump")
+        store.capture("极简不是简陋", forceTodo: false)
+        store.capture("推送到 GitHub")
 
-        // Verify no store.json exists, only 2026-12-14.md
         #expect(!FileManager.default.fileExists(atPath: settingsDir.appendingPathComponent("store.json").path))
         let mdURL = notesDir.appendingPathComponent("2026-12-14.md")
         #expect(FileManager.default.fileExists(atPath: mdURL.path))
 
-        // Simulate external edit in Obsidian (check off Big 3 + add a new task)
-        let editedInObsidian = """
+        let editedExternally = """
         ---
         date: 2026-12-14
         type: today-dump
@@ -165,16 +201,16 @@ struct DumpStoreTests {
 
         ## Tasks
         - [ ] 推送到 GitHub `12:00`
-        - [ ] 在 Obsidian 新增的任务 `12:30`
+        - [ ] 外部编辑器新增任务 `12:30`
 
         ## Notes
         - `12:00` 极简不是简陋
         """
-        try editedInObsidian.write(to: mdURL, atomically: true, encoding: .utf8)
+        try editedExternally.write(to: mdURL, atomically: true, encoding: .utf8)
 
         store.reloadFromDisk(force: false)
-        #expect(store.document.big3Slots[0]?.isDone == true)
-        #expect(store.document.inbox.contains(where: { $0.text == "在 Obsidian 新增的任务" && $0.kind == .todo }))
+        #expect(store.document.big3Items[0].isDone == true)
+        #expect(store.document.inbox.contains(where: { $0.text == "外部编辑器新增任务" && $0.kind == .todo }))
     }
 
     @Test("Single-file mode links and edits one specific Markdown file directly")
@@ -183,21 +219,21 @@ struct DumpStoreTests {
         defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
 
         let inboxFile = notesDir.appendingPathComponent("Inbox.md")
-        try "# Inbox\n\n## Big 3\n- [ ] 来自 Obsidian 的任务\n".write(to: inboxFile, atomically: true, encoding: .utf8)
+        try "# Inbox\n\n## Big 3\n- [ ] 来自外部文件的任务\n".write(to: inboxFile, atomically: true, encoding: .utf8)
 
         let settings = AppSettings(storageMode: .singleFile, storagePath: inboxFile.path)
         let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings)
 
-        #expect(store.document.big3Slots[0]?.text == "来自 Obsidian 的任务")
-        store.capture("从刘海记的新想法")
+        #expect(store.document.big3Items.first?.text == "来自外部文件的任务")
+        store.capture("从顶部记的新想法", forceTodo: false)
 
         let updated = try String(contentsOf: inboxFile, encoding: .utf8)
-        #expect(updated.contains("来自 Obsidian 的任务"))
-        #expect(updated.contains("从刘海记的新想法"))
+        #expect(updated.contains("来自外部文件的任务"))
+        #expect(updated.contains("从顶部记的新想法"))
     }
 
-    @Test("Midnight rollover reads yesterday's Markdown archive and surfaces Morning Whisper")
-    func midnightRolloverFromMarkdown() throws {
+    @Test("Midnight rollover supports filling empty Big 3 directly from yesterday")
+    func midnightRolloverAndFillFromYesterday() throws {
         let (settingsDir, notesDir) = try makeTempPair()
         defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
 
@@ -215,36 +251,23 @@ struct DumpStoreTests {
             nowProvider: { currentNow }
         )
 
-        store.setBig3Slot(0, text: "已完成的大事")
-        _ = store.toggleBig3Slot(0)
-        store.setBig3Slot(1, text: "未完成的大事")
-        store.capture("昨天的闪念")
-        store.capture("[] 昨天未完成的待办")
-        let doneTodo = try #require(store.capture("[] 昨天已完成的待办"))
-        store.toggleInboxTodo(doneTodo.id)
+        store.addBig3(text: "已完成的大事")
+        _ = store.toggleBig3(at: 0)
+        store.addBig3(text: "未完成的大事")
+        store.capture("昨天的闪念", forceTodo: false)
+        store.capture("昨天未完成的待办")
 
         // Advance to next day
         currentNow = day2
-        let didRollover = store.checkMidnightRollover()
-        #expect(didRollover == true)
+        #expect(store.checkMidnightRollover() == true)
         #expect(store.document.activeDateKey == "2026-12-15")
         #expect(store.activeBig3Count == 0)
-        #expect(store.document.inbox.isEmpty)
+        #expect(store.previousDayBig3Candidates.map(\.text) == ["未完成的大事"])
 
-        // Yesterday's .md file is discovered as an archive automatically
-        #expect(store.document.archives.count == 1)
-        #expect(store.document.archives[0].dateKey == "2026-12-14")
-
-        // Morning Whisper only surfaces unfinished Big 3 + unfinished Todos
-        let carryover = try #require(store.document.pendingCarryover)
-        #expect(carryover.fromDateKey == "2026-12-14")
-        #expect(carryover.unfinishedBig3.map(\.text) == ["未完成的大事"])
-        #expect(carryover.unfinishedTodos.map(\.text) == ["昨天未完成的待办"])
-
-        store.acceptMorningCarryover()
-        #expect(store.document.pendingCarryover == nil)
-        #expect(store.document.big3Slots[0]?.text == "未完成的大事")
-        #expect(store.document.inbox.map(\.text) == ["昨天未完成的待办"])
+        // Fill empty Big 3 directly from yesterday
+        let filled = store.fillBig3FromPreviousDay()
+        #expect(filled == 1)
+        #expect(store.document.big3Items.map(\.text) == ["未完成的大事"])
         #expect(FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("2026-12-15.md").path))
     }
 }

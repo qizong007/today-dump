@@ -12,7 +12,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Markdown 数据源（唯一份，与 Obsidian 双向同步）") {
+            Section("Markdown 存储位置（唯一数据源）") {
                 Picker("存储方式", selection: Binding(
                     get: { store.settings.storageMode },
                     set: { newMode in
@@ -37,13 +37,24 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.settings.storagePath)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        if let vault = store.detectedObsidianVault {
+                            ObsidianGemIcon(size: 13)
+                                .help("已自动识别 Vault：\(vault.vaultName)")
+                        } else {
+                            Image(systemName: store.settings.storageMode == .dailyFolder ? "folder" : "doc.text")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text(store.settings.storagePath)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
 
                     Text(syncStatusSummary)
                         .font(.caption)
@@ -52,7 +63,7 @@ struct SettingsView: View {
 
                 HStack(spacing: 8) {
                     if store.settings.storageMode == .dailyFolder {
-                        Button("选择文件夹 / Obsidian 目录…") {
+                        Button("选择文件夹…") {
                             chooseFolder()
                         }
                     } else {
@@ -79,7 +90,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("唤出与刘海") {
+            Section("唤出与顶栏") {
                 Picker("唤出方式", selection: $store.settings.triggerMode) {
                     ForEach(TriggerMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -95,18 +106,18 @@ struct SettingsView: View {
 
                 if store.settings.triggerMode == .hoverAndShortcut {
                     HStack {
-                        Text("悬停防误触延迟")
+                        Text("悬停触发延迟")
                         Spacer()
                         Slider(
                             value: Binding(
                                 get: { Double(store.settings.hoverDwellMilliseconds) },
                                 set: { store.settings.hoverDwellMilliseconds = Int($0) }
                             ),
-                            in: 100...400,
-                            step: 20
+                            in: 0...240,
+                            step: 15
                         )
                         .frame(width: 140)
-                        Text("\(store.settings.hoverDwellMilliseconds) ms")
+                        Text(store.settings.hoverDwellMilliseconds == 0 ? "即时" : "\(store.settings.hoverDwellMilliseconds) ms")
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -123,7 +134,7 @@ struct SettingsView: View {
                     onHotKeyChanged(newValue)
                 }
 
-                Toggle("收起时在刘海右侧显示 Big 3 微光圆点", isOn: $store.settings.showAmbientDots)
+                Toggle("收起时在顶栏右侧显示 Big 3 完成圆点", isOn: $store.settings.showAmbientDots)
                 Toggle("完成 Big 3 时轻触觉与微音效反馈", isOn: $store.settings.playSubtleSound)
             }
 
@@ -132,7 +143,7 @@ struct SettingsView: View {
                     .disabled(store.settings.storageMode == .singleFile)
                 Text(
                     store.settings.storageMode == .singleFile
-                        ? "单文件模式下不会自动清空文件，所有内容保留在你关联的 .md 文件中。"
+                        ? "单文件模式下不会自动清空文件，所有内容保留在当前 .md 文件中。"
                         : "次日自动切换到新的 YYYY-MM-DD.md；前一日未完成项会在顶部轻声询问是否结转。"
                 )
                 .font(.caption)
@@ -153,9 +164,9 @@ struct SettingsView: View {
     private var syncStatusSummary: String {
         switch store.syncStatus {
         case .ready(let fileName):
-            return "当前读写文件：\(fileName)（支持在 Obsidian 中直接双向编辑）"
+            return "当前读写文件：\(fileName)（外部编辑器修改自动双向同步）"
         case .reloadedFromDisk(let date):
-            return "已从外部编辑器同步最新改动 · \(DateKeyFormatter.timeString(for: date))"
+            return "已自动同步外部修改 · \(DateKeyFormatter.timeString(for: date))"
         case .failed(let message):
             return "读写异常：\(message)"
         }
@@ -163,7 +174,7 @@ struct SettingsView: View {
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.title = "选择 Markdown 文件夹（或 Obsidian Vault 子目录）"
+        panel.title = "选择 Markdown 文件夹"
         panel.prompt = "选择"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -177,7 +188,7 @@ struct SettingsView: View {
 
     private func chooseExistingMarkdownFile() {
         let panel = NSOpenPanel()
-        panel.title = "选择要直接关联的 Markdown 文件"
+        panel.title = "选择要关联的 Markdown 文件"
         panel.prompt = "关联"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false

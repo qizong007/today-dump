@@ -23,6 +23,7 @@ public struct Big3Item: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public var text: String
     public var isDone: Bool
+    public var sourceKind: InboxKind
     public var createdAt: Date
     public var completedAt: Date?
 
@@ -30,12 +31,14 @@ public struct Big3Item: Identifiable, Codable, Equatable, Sendable {
         id: UUID = UUID(),
         text: String,
         isDone: Bool = false,
+        sourceKind: InboxKind = .todo,
         createdAt: Date = Date(),
         completedAt: Date? = nil
     ) {
         self.id = id
         self.text = text
         self.isDone = isDone
+        self.sourceKind = sourceKind
         self.createdAt = createdAt
         self.completedAt = completedAt
     }
@@ -129,8 +132,8 @@ public enum StorageMode: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var subtitle: String {
         switch self {
-        case .dailyFolder: return "每天自动读写一个独立 .md 文件，可直接指向 Obsidian Vault 内的任意目录"
-        case .singleFile: return "直接读写指定的一个 .md 文件（如 Obsidian 里的 Inbox.md），只保留唯一一份"
+        case .dailyFolder: return "每天自动读写一个独立的 YYYY-MM-DD.md 文件，支持双向同步"
+        case .singleFile: return "直接读写指定的一个 .md 文件，只保留唯一一份"
         }
     }
 }
@@ -152,9 +155,9 @@ public enum TriggerMode: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var subtitle: String {
         switch self {
-        case .hoverAndShortcut: return "鼠标轻触顶部刘海（180ms 防误触）或按全局快捷键唤出"
-        case .clickAndShortcut: return "不响应悬停，仅点击刘海或按全局快捷键唤出"
-        case .menuBarAndShortcut: return "完全隐藏顶部刘海触发区，仅通过菜单栏和快捷键使用"
+        case .hoverAndShortcut: return "鼠标轻触顶部中央或按全局快捷键丝滑展开"
+        case .clickAndShortcut: return "不响应悬停，仅点击顶部或按全局快捷键唤出"
+        case .menuBarAndShortcut: return "完全隐藏顶部常驻条，仅通过菜单栏和快捷键使用"
         }
     }
 }
@@ -199,7 +202,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         triggerMode: TriggerMode = .hoverAndShortcut,
         hotKeyPreset: HotKeyPreset = .optionSpace,
-        hoverDwellMilliseconds: Int = 180,
+        hoverDwellMilliseconds: Int = 65,
         midnightResetEnabled: Bool = true,
         showAmbientDots: Bool = true,
         playSubtleSound: Bool = true,
@@ -221,7 +224,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
 public struct DumpDocument: Equatable, Sendable {
     public var activeDateKey: String
-    public var big3Slots: [Big3Item?]
+    /// Ordered list of 0...3 Big 3 items (no empty placeholder slots).
+    public var big3Items: [Big3Item]
     public var inbox: [InboxItem]
     public var pendingCarryover: MorningCarryover?
     public var archives: [DayArchive]
@@ -231,7 +235,7 @@ public struct DumpDocument: Equatable, Sendable {
 
     public init(
         activeDateKey: String,
-        big3Slots: [Big3Item?] = [nil, nil, nil],
+        big3Items: [Big3Item] = [],
         inbox: [InboxItem] = [],
         pendingCarryover: MorningCarryover? = nil,
         archives: [DayArchive] = [],
@@ -240,21 +244,13 @@ public struct DumpDocument: Equatable, Sendable {
         extraTrailingContent: String? = nil
     ) {
         self.activeDateKey = activeDateKey
-        self.big3Slots = Self.normalizedSlots(big3Slots)
+        self.big3Items = Array(big3Items.prefix(3))
         self.inbox = inbox
         self.pendingCarryover = pendingCarryover
         self.archives = archives
         self.frontmatterBlock = frontmatterBlock
         self.titleLine = titleLine
         self.extraTrailingContent = extraTrailingContent
-    }
-
-    public static func normalizedSlots(_ raw: [Big3Item?]) -> [Big3Item?] {
-        var result = Array(raw.prefix(3))
-        while result.count < 3 {
-            result.append(nil)
-        }
-        return result
     }
 }
 

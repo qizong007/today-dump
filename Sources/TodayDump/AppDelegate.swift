@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
+    private var appearanceObservation: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -26,10 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyManager.register(preset: store.settings.hotKeyPreset)
 
         setupStatusItem()
+        store.onBig3DidChange = { [weak self] in
+            self?.updateStatusItemIcon()
+        }
+        updateStatusItemIcon()
         installDayRolloverObservers()
 
-        // Briefly reveal on first-ever launch so the user immediately discovers where it lives
-        if store.document.big3Slots.allSatisfy({ $0 == nil }) && store.document.inbox.isEmpty {
+        if store.document.big3Items.isEmpty && store.document.inbox.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 self?.panelController.expand(source: .menuBar)
             }
@@ -37,18 +41,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            let image = NSImage(
-                systemSymbolName: "tray.and.arrow.down.fill",
-                accessibilityDescription: "Today Dump"
-            )
-            image?.isTemplate = true
-            button.image = image
             button.target = self
             button.action = #selector(handleStatusBarClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "Today Dump"
+            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in
+                    self?.updateStatusItemIcon()
+                }
+            }
         }
+    }
+
+    /// Renders a crisp 3-dot (or N-dot) menu bar icon that lights up as Big 3 items are completed.
+    private func updateStatusItemIcon() {
+        guard let button = statusItem.button else { return }
+
+        let items = store.document.big3Items
+        let totalDots = items.isEmpty ? 3 : items.count
+        let doneStates: [Bool] = (0..<totalDots).map { idx in
+            idx < items.count ? items[idx].isDone : false
+        }
+        let activeStates: [Bool] = (0..<totalDots).map { idx in
+            idx < items.count
+        }
+
+        let isDarkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dotDiameter: CGFloat = 4.6
+        let spacing: CGFloat = 3.4
+        let horizontalPad: CGFloat = 3.5
+        let width = horizontalPad * 2 + CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
+        let height: CGFloat = 18
+
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            let centerY = rect.midY
+            for i in 0..<totalDots {
+                let x = horizontalPad + CGFloat(i) * (dotDiameter + spacing)
+                let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
+
+                if doneStates[i] {
+                    // Lit-up emerald dot with subtle luminance glow
+                    let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
+                    NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
+                    NSBezierPath(ovalIn: glowRect).fill()
+
+                    NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
+                    NSBezierPath(ovalIn: dotRect).fill()
+                } else if activeStates[i] {
+                    // Active incomplete Big 3: crisp unfilled ring ready to light up
+                    let ringColor = isDarkBar
+                        ? NSColor.white.withAlphaComponent(0.62)
+                        : NSColor.black.withAlphaComponent(0.58)
+                    ringColor.setStroke()
+                    let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.55, dy: 0.55))
+                    path.lineWidth = 1.15
+                    path.stroke()
+                } else {
+                    // Empty resting dot
+                    let dimColor = isDarkBar
+                        ? NSColor.white.withAlphaComponent(0.32)
+                        : NSColor.black.withAlphaComponent(0.28)
+                    dimColor.setFill()
+                    NSBezierPath(ovalIn: dotRect).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = false
+        button.image = image
+
+        let doneCount = store.completedBig3Count
+        let total = store.activeBig3Count
+        button.toolTip = total > 0 ? "Today Dump · Big 3 (\(doneCount)/\(total))" : "Today Dump"
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {

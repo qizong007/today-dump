@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-public enum Big3PromoteResult: Equatable, Sendable {
-    case promoted(slotIndex: Int)
+public enum Big3PinResult: Equatable, Sendable {
+    case pinned(index: Int)
     case full
     case notFound
 }
@@ -23,7 +23,11 @@ public final class DumpStore {
         }
     }
     public private(set) var syncStatus: StorageSyncStatus
+    public private(set) var detectedObsidianVault: DetectedObsidianVault?
     public private(set) var transientMessage: String?
+
+    /// Invoked whenever Big 3 items or completion states change (used by menu bar status indicator).
+    public var onBig3DidChange: (() -> Void)?
 
     public let settingsDirectoryURL: URL
     private let settingsFileURL: URL
@@ -90,15 +94,24 @@ public final class DumpStore {
     // MARK: - Computed Helpers
 
     public var activeBig3Count: Int {
-        document.big3Slots.compactMap { $0 }.count
+        document.big3Items.count
     }
 
     public var completedBig3Count: Int {
-        document.big3Slots.compactMap { $0 }.filter(\.isDone).count
+        document.big3Items.filter(\.isDone).count
     }
 
-    public var hasEmptyBig3Slot: Bool {
-        document.big3Slots.contains(where: { $0 == nil })
+    public var canAddBig3: Bool {
+        document.big3Items.count < 3
+    }
+
+    /// Previous day's Big 3 candidates available to fill today when today's Big 3 is empty.
+    public var previousDayBig3Candidates: [Big3Item] {
+        guard let latest = document.archives.first(where: { $0.dateKey < document.activeDateKey && !$0.big3.isEmpty }) else {
+            return []
+        }
+        let unfinished = latest.big3.filter { !$0.isDone }
+        return unfinished.isEmpty ? latest.big3 : unfinished
     }
 
     public var completedInboxTodoCount: Int {
@@ -119,7 +132,7 @@ public final class DumpStore {
     // MARK: - Capture & Inbox Actions
 
     @discardableResult
-    public func capture(_ rawText: String, forceTodo: Bool = false) -> InboxItem? {
+    public func capture(_ rawText: String, forceTodo: Bool = true) -> InboxItem? {
         checkMidnightRollover()
         guard let parsed = CaptureParser.parse(rawText, forceTodo: forceTodo) else { return nil }
         let now = nowProvider()
@@ -186,75 +199,141 @@ public final class DumpStore {
         return removed
     }
 
-    // MARK: - Big 3 Crown Actions
+    // MARK: - Big 3 Crown Actions (Dynamic 1...3, Draggable, Pinnable)
 
     @discardableResult
-    public func setBig3Slot(_ index: Int, text: String) -> Bool {
+    public func addBig3(text: String, sourceKind: InboxKind = .todo) -> Bool {
         checkMidnightRollover()
-        guard (0..<3).contains(index) else { return false }
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return false }
-
-        if var existing = document.big3Slots[index] {
-            existing.text = cleaned
-            document.big3Slots[index] = existing
-        } else {
-            document.big3Slots[index] = Big3Item(text: cleaned, isDone: false, createdAt: nowProvider())
+        guard !cleaned.isEmpty, document.big3Items.count < 3 else {
+            if document.big3Items.count >= 3 {
+                showMessage("Big 3 最多 3 项，请先完成或降级一项")
+            }
+            return false
         }
+        document.big3Items.append(
+            Big3Item(text: cleaned, isDone: false, sourceKind: sourceKind, createdAt: nowProvider())
+        )
         writeActiveMarkdown()
+        onBig3DidChange?()
         return true
     }
 
-    public func toggleBig3Slot(_ index: Int) -> Bool {
-        guard (0..<3).contains(index), var item = document.big3Slots[index] else { return false }
-        item.isDone.toggle()
-        item.completedAt = item.isDone ? nowProvider() : nil
-        document.big3Slots[index] = item
-        writeActiveMarkdown()
-        return item.isDone
-    }
-
-    public func demoteBig3Slot(_ index: Int) {
-        guard (0..<3).contains(index), let item = document.big3Slots[index] else { return }
-        let demoted = InboxItem(
-            kind: .todo,
-            text: item.text,
-            isDone: item.isDone,
-            createdAt: item.createdAt,
-            completedAt: item.completedAt
-        )
-        document.big3Slots[index] = nil
-        document.inbox.insert(demoted, at: 0)
-        writeActiveMarkdown()
-        showMessage("已退回 Inbox")
-    }
-
-    public func clearBig3Slot(_ index: Int) {
-        guard (0..<3).contains(index) else { return }
-        document.big3Slots[index] = nil
+    public func updateBig3(id: UUID, text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
+        document.big3Items[index].text = cleaned
         writeActiveMarkdown()
     }
 
     @discardableResult
-    public func promoteInboxItemToBig3(_ id: UUID) -> Big3PromoteResult {
+    public func toggleBig3(id: UUID) -> Bool {
+        guard let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return false }
+        document.big3Items[index].isDone.toggle()
+        document.big3Items[index].completedAt = document.big3Items[index].isDone ? nowProvider() : nil
+        writeActiveMarkdown()
+        onBig3DidChange?()
+        return document.big3Items[index].isDone
+    }
+
+    @discardableResult
+    public func toggleBig3(at index: Int) -> Bool {
+        guard document.big3Items.indices.contains(index) else { return false }
+        return toggleBig3(id: document.big3Items[index].id)
+    }
+
+    public func moveBig3(fromID sourceID: UUID, toID destinationID: UUID) {
+        guard sourceID != destinationID,
+              let fromIndex = document.big3Items.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = document.big3Items.firstIndex(where: { $0.id == destinationID }) else {
+            return
+        }
+        let moved = document.big3Items.remove(at: fromIndex)
+        document.big3Items.insert(moved, at: toIndex)
+        writeActiveMarkdown()
+        onBig3DidChange?()
+    }
+
+    public func unpinBig3ToInbox(id: UUID) {
+        guard let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
+        let item = document.big3Items.remove(at: index)
+        let returned = InboxItem(
+            kind: item.sourceKind,
+            text: item.text,
+            isDone: item.sourceKind == .todo ? item.isDone : false,
+            createdAt: item.createdAt,
+            completedAt: item.completedAt
+        )
+        document.inbox.insert(returned, at: 0)
+        writeActiveMarkdown()
+        onBig3DidChange?()
+        showMessage("已取消置顶并退回 Inbox")
+    }
+
+    public func removeBig3(id: UUID) {
+        document.big3Items.removeAll { $0.id == id }
+        writeActiveMarkdown()
+        onBig3DidChange?()
+    }
+
+    /// Pins any Todo or Note from Inbox directly into Big 3 (max 3).
+    @discardableResult
+    public func pinInboxItemToBig3(_ id: UUID) -> Big3PinResult {
         guard let inboxIndex = document.inbox.firstIndex(where: { $0.id == id }) else {
             return .notFound
         }
-        guard let emptySlotIndex = document.big3Slots.firstIndex(where: { $0 == nil }) else {
-            showMessage("Big 3 已满 3 项，请先完成或降级一项")
+        guard document.big3Items.count < 3 else {
+            showMessage("Big 3 已满 3 项，请先完成或退回一项")
             return .full
         }
 
         let item = document.inbox.remove(at: inboxIndex)
-        document.big3Slots[emptySlotIndex] = Big3Item(
-            text: item.text,
-            isDone: item.kind == .todo ? item.isDone : false,
-            createdAt: item.createdAt,
-            completedAt: item.completedAt
+        document.big3Items.append(
+            Big3Item(
+                text: item.text,
+                isDone: item.kind == .todo ? item.isDone : false,
+                sourceKind: item.kind,
+                createdAt: item.createdAt,
+                completedAt: item.completedAt
+            )
         )
+        let newIndex = document.big3Items.count - 1
         writeActiveMarkdown()
-        showMessage("已晋升为 Big 3 · 0\(emptySlotIndex + 1)")
-        return .promoted(slotIndex: emptySlotIndex)
+        onBig3DidChange?()
+        showMessage("已 Pin 到 Big 3 · 0\(newIndex + 1)")
+        return .pinned(index: newIndex)
+    }
+
+    /// Fills today's empty Big 3 from the most recent previous day's Big 3 items.
+    @discardableResult
+    public func fillBig3FromPreviousDay() -> Int {
+        let candidates = previousDayBig3Candidates
+        guard !candidates.isEmpty else { return 0 }
+
+        var added = 0
+        for item in candidates where document.big3Items.count < 3 {
+            document.big3Items.append(
+                Big3Item(
+                    text: item.text,
+                    isDone: false,
+                    sourceKind: item.sourceKind,
+                    createdAt: nowProvider()
+                )
+            )
+            added += 1
+        }
+
+        if added > 0 {
+            if document.pendingCarryover != nil {
+                settings.handledCarryoverDateKey = document.activeDateKey
+                document.pendingCarryover = nil
+            }
+            writeActiveMarkdown()
+            onBig3DidChange?()
+            showMessage("已沿用昨天的 \(added) 项 Big 3")
+        }
+        return added
     }
 
     // MARK: - Midnight Rollover & Morning Whisper (Pure Markdown)
@@ -266,14 +345,13 @@ public final class DumpStore {
 
         document.activeDateKey = todayKey
 
-        // Single-file mode keeps the single Markdown file intact without wiping it.
         guard settings.storageMode == .dailyFolder else {
             reloadFromDisk(force: true)
             return false
         }
 
         if settings.midnightResetEnabled {
-            document.big3Slots = [nil, nil, nil]
+            document.big3Items = []
             document.inbox = []
             document.frontmatterBlock = nil
             document.titleLine = nil
@@ -284,6 +362,7 @@ public final class DumpStore {
             refreshArchivesFromFolder()
             refreshMorningCarryoverIfNeeded()
             syncStatus = .ready(activeMarkdownFileURL.lastPathComponent)
+            onBig3DidChange?()
             return true
         } else {
             reloadFromDisk(force: true)
@@ -295,11 +374,14 @@ public final class DumpStore {
         guard let carryover = document.pendingCarryover else { return }
 
         for item in carryover.unfinishedBig3 {
-            if let emptyIdx = document.big3Slots.firstIndex(where: { $0 == nil }) {
-                document.big3Slots[emptyIdx] = Big3Item(
-                    text: item.text,
-                    isDone: false,
-                    createdAt: nowProvider()
+            if document.big3Items.count < 3 {
+                document.big3Items.append(
+                    Big3Item(
+                        text: item.text,
+                        isDone: false,
+                        sourceKind: item.sourceKind,
+                        createdAt: nowProvider()
+                    )
                 )
             } else {
                 document.inbox.append(InboxItem(kind: .todo, text: item.text, isDone: false, createdAt: nowProvider()))
@@ -313,6 +395,7 @@ public final class DumpStore {
         document.pendingCarryover = nil
         settings.handledCarryoverDateKey = document.activeDateKey
         writeActiveMarkdown()
+        onBig3DidChange?()
         showMessage("已结转 \(carryover.totalCount) 项到今日")
     }
 
@@ -346,13 +429,14 @@ public final class DumpStore {
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             if force {
-                document.big3Slots = [nil, nil, nil]
+                document.big3Items = []
                 document.inbox = []
                 document.frontmatterBlock = nil
                 document.titleLine = nil
                 document.extraTrailingContent = nil
                 lastSyncedMarkdown = nil
                 syncStatus = .ready(fileURL.lastPathComponent)
+                onBig3DidChange?()
             }
             return
         }
@@ -368,7 +452,7 @@ public final class DumpStore {
                 fallbackDateKey: document.activeDateKey,
                 referenceDate: nowProvider()
             )
-            document.big3Slots = parsed.big3Slots
+            document.big3Items = parsed.big3Items
             document.inbox = parsed.inbox
             document.frontmatterBlock = parsed.frontmatterBlock
             document.titleLine = parsed.titleLine
@@ -376,6 +460,7 @@ public final class DumpStore {
             lastSyncedMarkdown = content
 
             syncStatus = force ? .ready(fileURL.lastPathComponent) : .reloadedFromDisk(nowProvider())
+            onBig3DidChange?()
         } catch {
             syncStatus = .failed(error.localizedDescription)
         }
@@ -384,10 +469,11 @@ public final class DumpStore {
     private func reconfigureStorageAndReload() {
         ensureStorageDirectoryExists()
         lastSyncedMarkdown = nil
+        detectedObsidianVault = ObsidianVaultDetector.detectVault(containing: settings.storagePath)
 
         let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: calendar)
         document.activeDateKey = todayKey
-        document.big3Slots = [nil, nil, nil]
+        document.big3Items = []
         document.inbox = []
         document.frontmatterBlock = nil
         document.titleLine = nil
@@ -403,6 +489,7 @@ public final class DumpStore {
         }
 
         syncStatus = .ready(activeMarkdownFileURL.lastPathComponent)
+        onBig3DidChange?()
         startDirectoryWatcher()
     }
 
@@ -418,7 +505,7 @@ public final class DumpStore {
             fallbackDateKey: document.activeDateKey,
             referenceDate: nowProvider()
         )
-        document.big3Slots = parsed.big3Slots
+        document.big3Items = parsed.big3Items
         document.inbox = parsed.inbox
         document.frontmatterBlock = parsed.frontmatterBlock
         document.titleLine = parsed.titleLine
@@ -457,7 +544,7 @@ public final class DumpStore {
             let archive = DayArchive(
                 dateKey: stem,
                 fileURL: url,
-                big3: parsed.big3Slots.compactMap { $0 },
+                big3: parsed.big3Items,
                 inbox: parsed.inbox
             )
             if !archive.isEmpty {
@@ -530,7 +617,7 @@ public final class DumpStore {
         ensureStorageDirectoryExists()
         let day = ParsedMarkdownDay(
             dateKey: document.activeDateKey,
-            big3Slots: document.big3Slots,
+            big3Items: document.big3Items,
             inbox: document.inbox,
             frontmatterBlock: document.frontmatterBlock,
             titleLine: document.titleLine,

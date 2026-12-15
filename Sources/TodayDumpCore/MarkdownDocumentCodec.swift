@@ -2,25 +2,25 @@ import Foundation
 
 public struct ParsedMarkdownDay: Equatable, Sendable {
     public var dateKey: String
-    public var big3Slots: [Big3Item?]
+    public var big3Items: [Big3Item]
     public var inbox: [InboxItem]
-    /// Preserves original YAML frontmatter (if any) when editing an existing Obsidian note.
+    /// Preserves original YAML frontmatter (if any) when editing an existing note.
     public var frontmatterBlock: String?
-    /// Preserves custom H1 header if the user customized it in Obsidian.
+    /// Preserves custom H1 header if customized externally.
     public var titleLine: String?
     /// Preserves any user-authored sections outside Big 3 / Tasks / Notes verbatim.
     public var extraTrailingContent: String?
 
     public init(
         dateKey: String,
-        big3Slots: [Big3Item?] = [nil, nil, nil],
+        big3Items: [Big3Item] = [],
         inbox: [InboxItem] = [],
         frontmatterBlock: String? = nil,
         titleLine: String? = nil,
         extraTrailingContent: String? = nil
     ) {
         self.dateKey = dateKey
-        self.big3Slots = DumpDocument.normalizedSlots(big3Slots)
+        self.big3Items = Array(big3Items.prefix(3))
         self.inbox = inbox
         self.frontmatterBlock = frontmatterBlock
         self.titleLine = titleLine
@@ -151,11 +151,7 @@ public enum MarkdownDocumentCodec {
             }
         }
 
-        let slots: [Big3Item?] = (0..<3).map { idx in
-            idx < big3Items.count ? big3Items[idx] : nil
-        }
-
-        // Preserve relative order within Tasks and Notes; sort combined inbox newest-first only if timestamps differ meaningfully
+        // Preserve relative order within Tasks and Notes
         let combinedInbox = taskItems + noteItems
 
         let extraContent = unmanagedLines
@@ -164,7 +160,7 @@ public enum MarkdownDocumentCodec {
 
         return ParsedMarkdownDay(
             dateKey: detectedDateKey,
-            big3Slots: slots,
+            big3Items: big3Items,
             inbox: combinedInbox,
             frontmatterBlock: frontmatterBlock,
             titleLine: titleLine,
@@ -173,7 +169,7 @@ public enum MarkdownDocumentCodec {
     }
 
     public static func render(_ day: ParsedMarkdownDay) -> String {
-        let activeBig3 = day.big3Slots.compactMap { $0 }
+        let activeBig3 = day.big3Items
         let tasks = day.inbox.filter { $0.kind == .todo }
         let notes = day.inbox.filter { $0.kind == .note }
 
