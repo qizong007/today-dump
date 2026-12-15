@@ -25,7 +25,7 @@ public final class DumpStore {
         didSet {
             guard settings != oldValue else { return }
             persistSettings()
-            if settings.storageMode != oldValue.storageMode || settings.storagePath != oldValue.storagePath {
+            if settings.storagePath != oldValue.storagePath {
                 reconfigureStorageAndReload()
             } else if settings.midnightResetEnabled != oldValue.midnightResetEnabled {
                 refreshMorningCarryoverIfNeeded()
@@ -76,29 +76,19 @@ public final class DumpStore {
         reconfigureStorageAndReload()
     }
 
-    // MARK: - Active File Paths (Single Source of Truth)
+    // MARK: - Active File Paths (Daily Markdown Single Source of Truth)
 
     public var activeMarkdownFileURL: URL {
         Self.activeFileURL(for: settings, dateKey: document.activeDateKey)
     }
 
     public var activeStorageDirectoryURL: URL {
-        switch settings.storageMode {
-        case .dailyFolder:
-            return URL(fileURLWithPath: settings.storagePath, isDirectory: true)
-        case .singleFile:
-            return URL(fileURLWithPath: settings.storagePath).deletingLastPathComponent()
-        }
+        URL(fileURLWithPath: settings.storagePath, isDirectory: true)
     }
 
     private static func activeFileURL(for settings: AppSettings, dateKey: String) -> URL {
-        switch settings.storageMode {
-        case .dailyFolder:
-            return URL(fileURLWithPath: settings.storagePath, isDirectory: true)
-                .appendingPathComponent("\(dateKey).md")
-        case .singleFile:
-            return URL(fileURLWithPath: settings.storagePath, isDirectory: false)
-        }
+        URL(fileURLWithPath: settings.storagePath, isDirectory: true)
+            .appendingPathComponent("\(dateKey).md")
     }
 
     // MARK: - Computed Helpers
@@ -359,11 +349,6 @@ public final class DumpStore {
 
         document.activeDateKey = todayKey
 
-        guard settings.storageMode == .dailyFolder else {
-            reloadFromDisk(force: true)
-            return false
-        }
-
         if settings.midnightResetEnabled {
             document.big3Items = []
             document.inbox = []
@@ -422,9 +407,8 @@ public final class DumpStore {
 
     // MARK: - Storage Linking, Folder Migration & Two-Way Reload
 
-    /// Lists existing `.md` files managed in the current folder so the UI can ask whether to bring them along.
+    /// Lists existing daily `YYYY-MM-DD.md` files in the current folder so the UI can ask whether to bring them along.
     public func markdownFilesInCurrentFolder() -> [URL] {
-        guard settings.storageMode == .dailyFolder else { return [] }
         let folderURL = activeStorageDirectoryURL
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: folderURL,
@@ -449,14 +433,14 @@ public final class DumpStore {
         let destURL = URL(fileURLWithPath: destinationPath, isDirectory: true).standardizedFileURL
         let currentURL = activeStorageDirectoryURL.standardizedFileURL
 
-        guard destURL.path != currentURL.path || settings.storageMode != .dailyFolder else {
+        guard destURL.path != currentURL.path else {
             return FolderMigrationReport(movedCount: 0, skippedCount: 0)
         }
 
         var moved = 0
         var skipped = 0
 
-        if migrateFiles && settings.storageMode == .dailyFolder {
+        if migrateFiles {
             try? fm.createDirectory(at: destURL, withIntermediateDirectories: true)
             let filesToMigrate = markdownFilesInCurrentFolder()
 
@@ -470,7 +454,6 @@ public final class DumpStore {
                     try fm.moveItem(at: sourceURL, to: targetURL)
                     moved += 1
                 } catch {
-                    // Fallback copy + remove across volumes
                     if (try? fm.copyItem(at: sourceURL, to: targetURL)) != nil {
                         try? fm.removeItem(at: sourceURL)
                         moved += 1
@@ -481,7 +464,6 @@ public final class DumpStore {
             }
         }
 
-        settings.storageMode = .dailyFolder
         settings.storagePath = destURL.path
 
         if migrateFiles && moved > 0 {
@@ -492,23 +474,12 @@ public final class DumpStore {
     }
 
     public func setDailyFolder(path: String) {
-        settings.storageMode = .dailyFolder
-        settings.storagePath = path
-    }
-
-    public func setSingleMarkdownFile(path: String) {
-        settings.storageMode = .singleFile
         settings.storagePath = path
     }
 
     public func reloadFromDisk(force: Bool = false) {
         let fileURL = activeMarkdownFileURL
-
-        if settings.storageMode == .dailyFolder {
-            refreshArchivesFromFolder()
-        } else {
-            document.archives = []
-        }
+        refreshArchivesFromFolder()
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             if force {
@@ -563,13 +534,8 @@ public final class DumpStore {
         document.extraTrailingContent = nil
 
         loadActiveFileFromDiskIfPresent()
-        if settings.storageMode == .dailyFolder {
-            refreshArchivesFromFolder()
-            refreshMorningCarryoverIfNeeded()
-        } else {
-            document.archives = []
-            document.pendingCarryover = nil
-        }
+        refreshArchivesFromFolder()
+        refreshMorningCarryoverIfNeeded()
 
         syncStatus = .ready(activeMarkdownFileURL.lastPathComponent)
         onBig3DidChange?()
@@ -597,11 +563,6 @@ public final class DumpStore {
     }
 
     private func refreshArchivesFromFolder() {
-        guard settings.storageMode == .dailyFolder else {
-            document.archives = []
-            return
-        }
-
         let folderURL = activeStorageDirectoryURL
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: folderURL,
@@ -639,8 +600,7 @@ public final class DumpStore {
     }
 
     private func refreshMorningCarryoverIfNeeded() {
-        guard settings.storageMode == .dailyFolder,
-              settings.midnightResetEnabled,
+        guard settings.midnightResetEnabled,
               settings.handledCarryoverDateKey != document.activeDateKey else {
             document.pendingCarryover = nil
             return

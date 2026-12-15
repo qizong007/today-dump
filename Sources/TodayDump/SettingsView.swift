@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import TodayDumpCore
-import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var store: DumpStore
@@ -21,7 +20,7 @@ struct SettingsView: View {
                         ObsidianGemIcon(size: 14)
                             .help(t.detectedVaultHelp(vault.vaultName))
                     } else {
-                        Image(systemName: store.settings.storageMode == .dailyFolder ? "folder" : "doc.text")
+                        Image(systemName: "folder")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -48,9 +47,6 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     Button(t.chooseFolder) {
                         chooseFolder()
-                    }
-                    Button(t.linkSingleFile) {
-                        chooseSingleMarkdownFile()
                     }
                     Spacer()
                     if isCustomLocation {
@@ -113,8 +109,7 @@ struct SettingsView: View {
     }
 
     private var isCustomLocation: Bool {
-        store.settings.storageMode != .dailyFolder
-            || store.settings.storagePath != AppSettings.defaultDocumentsFolderPath()
+        store.settings.storagePath != AppSettings.defaultDocumentsFolderPath()
     }
 
     private func chooseFolder() {
@@ -134,9 +129,7 @@ struct SettingsView: View {
     private func confirmAndSwitchFolder(to newPath: String) {
         let normalizedNew = URL(fileURLWithPath: newPath, isDirectory: true).standardizedFileURL.path
         let normalizedOld = store.activeStorageDirectoryURL.standardizedFileURL.path
-        guard normalizedNew != normalizedOld || store.settings.storageMode != .dailyFolder else {
-            return
-        }
+        guard normalizedNew != normalizedOld else { return }
 
         let existingNotes = store.markdownFilesInCurrentFolder()
         guard !existingNotes.isEmpty else {
@@ -160,20 +153,6 @@ struct SettingsView: View {
             store.switchDailyFolder(to: newPath, migrateFiles: false)
         default:
             break
-        }
-    }
-
-    private func chooseSingleMarkdownFile() {
-        let panel = NSOpenPanel()
-        panel.title = t.linkFileTitle
-        panel.prompt = t.linkPrompt
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-
-        if panel.runModal() == .OK, let url = panel.url {
-            store.setSingleMarkdownFile(path: url.path)
         }
     }
 

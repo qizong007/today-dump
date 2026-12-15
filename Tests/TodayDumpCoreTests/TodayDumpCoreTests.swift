@@ -159,7 +159,7 @@ struct DumpStoreTests {
         let (settingsDir, notesDir) = try makeTempPair()
         defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
 
-        let settings = AppSettings(storageMode: .dailyFolder, storagePath: notesDir.path)
+        let settings = AppSettings(storagePath: notesDir.path)
         let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings)
 
         #expect(store.addBig3(text: "第一件大事"))
@@ -199,7 +199,7 @@ struct DumpStoreTests {
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
         let fixedDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12, minute: 0))!
 
-        let settings = AppSettings(storageMode: .dailyFolder, storagePath: notesDir.path)
+        let settings = AppSettings(storagePath: notesDir.path)
         let store = DumpStore(
             settingsDirectoryURL: settingsDir,
             initialSettings: settings,
@@ -240,25 +240,6 @@ struct DumpStoreTests {
         #expect(store.document.inbox.contains(where: { $0.text == "外部编辑器新增任务" && $0.kind == .todo }))
     }
 
-    @Test("Single-file mode links and edits one specific Markdown file directly")
-    func singleFileMode() throws {
-        let (settingsDir, notesDir) = try makeTempPair()
-        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
-
-        let inboxFile = notesDir.appendingPathComponent("Inbox.md")
-        try "# Inbox\n\n## Big 3\n- [ ] 来自外部文件的任务\n".write(to: inboxFile, atomically: true, encoding: .utf8)
-
-        let settings = AppSettings(storageMode: .singleFile, storagePath: inboxFile.path)
-        let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings)
-
-        #expect(store.document.big3Items.first?.text == "来自外部文件的任务")
-        store.capture("从顶部记的新想法", forceTodo: false)
-
-        let updated = try String(contentsOf: inboxFile, encoding: .utf8)
-        #expect(updated.contains("来自外部文件的任务"))
-        #expect(updated.contains("从顶部记的新想法"))
-    }
-
     @Test("Midnight rollover supports filling empty Big 3 directly from yesterday")
     func midnightRolloverAndFillFromYesterday() throws {
         let (settingsDir, notesDir) = try makeTempPair()
@@ -270,7 +251,7 @@ struct DumpStoreTests {
         let day2 = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 8, minute: 30))!
 
         var currentNow = day1
-        let settings = AppSettings(storageMode: .dailyFolder, storagePath: notesDir.path)
+        let settings = AppSettings(storagePath: notesDir.path)
         let store = DumpStore(
             settingsDirectoryURL: settingsDir,
             initialSettings: settings,
@@ -316,7 +297,7 @@ struct DumpStoreTests {
         // Old folder has both 2026-12-13.md (collision) and 2026-12-14.md (active)
         try "# Old Dec 13".write(to: oldDir.appendingPathComponent("2026-12-13.md"), atomically: true, encoding: .utf8)
 
-        let settings = AppSettings(storageMode: .dailyFolder, storagePath: oldDir.path)
+        let settings = AppSettings(storagePath: oldDir.path)
         let store = DumpStore(
             settingsDirectoryURL: settingsDir,
             initialSettings: settings,

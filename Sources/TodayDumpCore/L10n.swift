@@ -212,7 +212,6 @@ public struct L10n: Sendable {
     public var sectionStorage: String { pick("Markdown 存储", "Markdown 儲存", "Markdown Storage") }
     public var sectionGeneral: String { pick("通用", "一般", "General") }
     public var chooseFolder: String { pick("选择文件夹…", "選擇資料夾…", "Choose Folder…") }
-    public var linkSingleFile: String { pick("关联单个 .md…", "關聯單一 .md…", "Link .md File…") }
     public var resetDefault: String { pick("恢复默认", "恢復預設", "Reset") }
     public var revealInFinderHelp: String { pick("在 Finder 中显示", "在 Finder 中顯示", "Reveal in Finder") }
     public var triggerModeLabel: String { pick("唤出方式", "喚出方式", "Trigger") }
@@ -222,8 +221,6 @@ public struct L10n: Sendable {
 
     public var chooseFolderTitle: String { pick("选择 Markdown 文件夹", "選擇 Markdown 資料夾", "Choose Markdown Folder") }
     public var choosePrompt: String { pick("选择", "選擇", "Choose") }
-    public var linkFileTitle: String { pick("选择要关联的 Markdown 文件", "選擇要關聯的 Markdown 檔案", "Link Markdown File") }
-    public var linkPrompt: String { pick("关联", "關聯", "Link") }
 
     public func migrateAlertTitle(_ count: Int) -> String {
         pick("是否将现有 \(count) 份笔记一并带到新目录？", "是否將現有 \(count) 份筆記一併帶到新資料夾？", "Move \(count) existing notes to the new folder?")

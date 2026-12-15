@@ -117,27 +117,6 @@ public struct MorningCarryover: Equatable, Sendable {
     }
 }
 
-public enum StorageMode: String, Codable, Sendable, CaseIterable, Identifiable {
-    case dailyFolder
-    case singleFile
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .dailyFolder: return "按日文件夹（YYYY-MM-DD.md）"
-        case .singleFile: return "单个 Markdown 文件"
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .dailyFolder: return "每天自动读写一个独立的 YYYY-MM-DD.md 文件，支持双向同步"
-        case .singleFile: return "直接读写指定的一个 .md 文件，只保留唯一一份"
-        }
-    }
-}
-
 public enum TriggerMode: String, Codable, Sendable, CaseIterable, Identifiable {
     case hoverAndShortcut
     case clickAndShortcut
@@ -188,8 +167,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var midnightResetEnabled: Bool
     public var showAmbientDots: Bool
     public var playSubtleSound: Bool
-    public var storageMode: StorageMode
-    /// Directory path when `storageMode == .dailyFolder`, or `.md` file path when `.singleFile`.
+    /// Daily Markdown folder path (`YYYY-MM-DD.md` files live directly inside).
     public var storagePath: String
     /// Prevents repeating the morning whisper after the user handles it for a given date.
     public var handledCarryoverDateKey: String?
@@ -208,7 +186,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         midnightResetEnabled: Bool = true,
         showAmbientDots: Bool = true,
         playSubtleSound: Bool = true,
-        storageMode: StorageMode = .dailyFolder,
         storagePath: String = AppSettings.defaultDocumentsFolderPath(),
         handledCarryoverDateKey: String? = nil
     ) {
@@ -219,7 +196,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.midnightResetEnabled = midnightResetEnabled
         self.showAmbientDots = showAmbientDots
         self.playSubtleSound = playSubtleSound
-        self.storageMode = storageMode
         self.storagePath = storagePath
         self.handledCarryoverDateKey = handledCarryoverDateKey
     }
@@ -227,7 +203,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case triggerMode, hotKeyPreset, language, hoverDwellMilliseconds
         case midnightResetEnabled, showAmbientDots, playSubtleSound
-        case storageMode, storagePath, handledCarryoverDateKey
+        case storagePath, handledCarryoverDateKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -239,8 +215,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         midnightResetEnabled = try c.decodeIfPresent(Bool.self, forKey: .midnightResetEnabled) ?? true
         showAmbientDots = try c.decodeIfPresent(Bool.self, forKey: .showAmbientDots) ?? true
         playSubtleSound = try c.decodeIfPresent(Bool.self, forKey: .playSubtleSound) ?? true
-        storageMode = try c.decodeIfPresent(StorageMode.self, forKey: .storageMode) ?? .dailyFolder
-        storagePath = try c.decodeIfPresent(String.self, forKey: .storagePath) ?? Self.defaultDocumentsFolderPath()
+        let rawPath = try c.decodeIfPresent(String.self, forKey: .storagePath) ?? Self.defaultDocumentsFolderPath()
+        if rawPath.lowercased().hasSuffix(".md") {
+            storagePath = URL(fileURLWithPath: rawPath).deletingLastPathComponent().path
+        } else {
+            storagePath = rawPath
+        }
         handledCarryoverDateKey = try c.decodeIfPresent(String.self, forKey: .handledCarryoverDateKey)
     }
 }
