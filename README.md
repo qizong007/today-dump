@@ -1,39 +1,48 @@
-# Today Dump
+<h1 align="center">Today Dump</h1>
 
-一款原生 macOS 顶栏每日 Inbox 应用：把 **Big 3、Todo、Quick Note** 收束在一块从屏幕顶部丝滑展开的纯黑画布里，底层只保留一份纯 Markdown 文件，支持外部编辑器双向同步。
+<p align="center">
+  A minimalist native macOS top-bezel daily Inbox: <strong>Big 3 · Todo · Quick Note</strong>, backed by pure Markdown.
+</p>
 
-## 核心特性
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-- **单一画布，零分类摩擦**：鼠标轻触顶部中央（或按 `⌥ Space`）以有机非线性动画丝滑展开，输入框常驻底部。在「全部」下默认记为 **Todo**、按 `Tab` 切换 **Todo / Note**；在「待办 / 闪念」分类下自动锁定对应类型，新条目自然追加到末尾。
-- **克制而灵活的 Big 3 与暖金专注**：无空槽占位焦虑（1–3 项按需展示，原生 120Hz 手势拖拽排序）；可将当前最想攻克的那 1 件事点亮为**暖金专注**，收起态顶栏即时显示该任务的精简标题（字数与省略号可配）。空白时支持一键沿用昨天重点，也可随时将下方任意 Todo 或 Note 直接 Pin 到 Big 3。
-- **三色呼吸信号灯**：菜单栏图标与顶栏收起态圆点随 Big 3 状态实时反馈（翠绿 = 已完成，暖金 = 专注中，静谧灰 = 待办）。
-- **纯 Markdown 唯一数据源（只保留一份）**：
-  - 按日保存为 `YYYY-MM-DD.md`（默认位于 `~/Documents/TodayDump/`），支持自定义目录与一键无损迁移历史笔记。
-  - 向上遍历父目录检测到 `.obsidian` 时自动亮起专属小图标，写回时无损保留自定义 frontmatter 与其它章节。
-- **历史归档与时区自由**：可点进任意过往日期查看详情，并按单条同步到今日 Inbox 或 Big 3；支持独立选择时区与午夜切日、晨间轻提示。
-- **克制的防误触细节**：行内双击编辑支持失焦自动保存与「已保存」提示；所有删除与批量清理均配备行内防误触二次确认。
-- **多语言支持**：内置简体中文、繁體中文与 English（跟随系统或随时切换），固定保留 `Today` 与 `BIG 3` 标识。
+---
 
-## 快捷键
+## Highlights
 
-| 快捷键 | 功能 |
+- **Zero-Friction Top Bezel**: Hover the top center or press `⌥ Space` to glide open. Default to Todo, press `Tab` to switch Note (automatically locked inside Tasks / Notes tabs).
+- **Big 3 & Warm Gold Focus**: Dynamic 1–3 priorities with direct 120Hz drag reordering. Highlight your single current focus in Warm Gold — it stays visible in the collapsed top strip.
+- **Live Status Dots**: Menu bar & top strip `• • •` dots reflect Big 3 state (emerald done / warm gold focusing / dim pending).
+- **Pure Markdown Single Source**: Daily `YYYY-MM-DD.md` files with two-way external sync, folder migration, and automatic `.obsidian` Vault detection without touching custom frontmatter or extra sections.
+- **History & Time Zones**: Browse past days and sync individual items back to Today, with independent time zone selection and morning carryover.
+- **Multilingual**: Built-in English, 简体中文, and 繁體中文.
+
+## Download
+
+Grab the latest `.dmg` from [Releases](https://github.com/qizong007/today-dump/releases) and drag **Today Dump.app** into **Applications** (macOS 14+ · Apple Silicon).
+
+## Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| `⌥ Space`（可配置） | 全局唤出 / 收起面板 |
-| `Tab` / `⌘ T` | 切换 Todo / Note 输入模式 |
-| `↵` | 写入 Inbox |
-| `⌘ 1` / `⌘ 2` / `⌘ 3` | 快速勾选 Big 3 第 1–3 项 |
-| `⌘ ,` | 打开偏好设置 |
-| `Esc` / `⌘ W` | 收起面板（兼容中文输入法候选态） |
+| `⌥ Space` | Toggle drawer (customizable) |
+| `Tab` / `⌘ T` | Switch Todo / Note (in All tab) |
+| `↵` | Add item |
+| `⌘ 1` / `⌘ 2` / `⌘ 3` | Toggle Big 3 item 1–3 |
+| `⌘ ,` | Settings |
+| `Esc` / `⌘ W` | Cancel edit or delete / collapse |
+| `⌘ Q` | Quit Today Dump |
 
-## 本地运行与打包
+## Build from Source
 
-要求 macOS 14+ 与 Swift 6 工具链：
+Requires macOS 14+ and Swift 6:
 
 ```bash
 swift test
-swift run TodayDump
-./Scripts/package-app.sh
-open "dist/Today Dump.app"
+./Scripts/package-app.sh --install
+./Scripts/build-dmg.sh
 ```
 
 ## License

@@ -7,13 +7,20 @@ struct SettingsView: View {
     let onHotKeyChanged: (HotKeyPreset) -> Void
     let onTriggerModeChanged: () -> Void
     let onLanguageChanged: () -> Void
+    let onQuit: () -> Void
 
     @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
 
     private var t: L10n { store.l10n }
 
+    private var appVersionText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        return "Today Dump v\(version)"
+    }
+
     var body: some View {
-        Form {
+        VStack(spacing: 0) {
+            Form {
             Section(t.sectionStorage) {
                 HStack(spacing: 8) {
                     if let vault = store.detectedObsidianVault {
@@ -126,7 +133,27 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 430, height: 430)
+
+        Divider()
+
+        HStack {
+            Text(appVersionText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button(role: .destructive) {
+                onQuit()
+            } label: {
+                Text(t.menuQuit)
+            }
+            .controlSize(.regular)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        }
+        .frame(width: 430, height: 472)
     }
 
     private var displayPath: String {

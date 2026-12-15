@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        setupMainMenu()
 
         store = DumpStore()
         panelController = DrawerPanelController(store: store) { [weak self] in
@@ -46,6 +47,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.panelController.expand(source: .menuBar)
             }
         }
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Today Dump")
+        appMenu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Today Dump", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupStatusItem() {
@@ -156,14 +189,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else {
-            panelController.toggleFromMenuBar()
+            showStatusMenu()
             return
         }
 
         if event.type == .rightMouseUp {
             showStatusMenu()
-        } else {
+        } else if store.settings.triggerMode == .menuBarAndShortcut {
             panelController.toggleFromMenuBar()
+        } else {
+            showStatusMenu()
         }
     }
 
@@ -250,11 +285,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onLanguageChanged: { [weak self] in
                 guard let self else { return }
                 self.settingsWindow?.title = self.store.l10n.settingsWindowTitle
+            },
+            onQuit: {
+                NSApp.terminate(nil)
             }
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 472),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

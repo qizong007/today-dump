@@ -331,6 +331,9 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             guard let self, self.uiState.isExpanded else { return false }
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch chars {
+            case "q":
+                NSApp.terminate(nil)
+                return true
             case "w":
                 self.collapse()
                 return true
