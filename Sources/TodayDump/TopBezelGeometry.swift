@@ -16,12 +16,15 @@ struct DisplayBezelMetrics: Equatable {
         return hasCameraHousing ? 34 : 26
     }
 
-    var compactWidth: CGFloat {
+    func compactWidth(leadingLabelWidth: CGFloat = 0) -> CGFloat {
         if hasCameraHousing {
-            // Physical housing in center + generous symmetric ears (52pt each side) so dots have breathing room
-            return max(cameraHousingSize.width + 104, 284)
+            // Symmetric ears flanking physical camera housing; widen gently when showing a focused task label
+            let neededEar = max(52, ceil(leadingLabelWidth) + 34)
+            let clampedEar = min(neededEar, 148)
+            return max(cameraHousingSize.width + clampedEar * 2, 284)
         }
-        return 172
+        let needed = ceil(leadingLabelWidth) + 96
+        return min(max(172, needed), 320)
     }
 
     var compactHeight: CGFloat {
@@ -31,8 +34,8 @@ struct DisplayBezelMetrics: Equatable {
         return menuBarHeight
     }
 
-    var compactFrame: NSRect {
-        let width = compactWidth
+    func compactFrame(leadingLabelWidth: CGFloat = 0) -> NSRect {
+        let width = compactWidth(leadingLabelWidth: leadingLabelWidth)
         let height = compactHeight
         let originX = screenFrame.midX - width / 2
         let originY = screenFrame.maxY - height
@@ -47,8 +50,8 @@ struct DisplayBezelMetrics: Equatable {
         return NSRect(x: round(originX), y: round(originY), width: round(totalWidth), height: round(clampedHeight))
     }
 
-    var hoverTriggerRect: NSRect {
-        let triggerWidth = max(compactWidth, 180)
+    func hoverTriggerRect(leadingLabelWidth: CGFloat = 0) -> NSRect {
+        let triggerWidth = max(compactWidth(leadingLabelWidth: leadingLabelWidth), 180)
         let triggerHeight = max(compactHeight + 4, 30)
         let originX = screenFrame.midX - triggerWidth / 2
         let originY = screenFrame.maxY - triggerHeight

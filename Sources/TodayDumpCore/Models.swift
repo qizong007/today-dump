@@ -198,6 +198,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Stores the currently focused Big 3 item's date & text quietly without adding noise to Markdown files.
     public var focusedBig3DateKey: String?
     public var focusedBig3Text: String?
+    /// Collapsed top-bar display settings when a Big 3 item is currently in focus.
+    public var focusPreviewMaxChars: Int
+    public var focusPreviewEllipsis: Bool
 
     public var resolvedTimeZone: TimeZone {
         if let id = timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
@@ -230,7 +233,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         storagePath: String = AppSettings.defaultDocumentsFolderPath(),
         handledCarryoverDateKey: String? = nil,
         focusedBig3DateKey: String? = nil,
-        focusedBig3Text: String? = nil
+        focusedBig3Text: String? = nil,
+        focusPreviewMaxChars: Int = 6,
+        focusPreviewEllipsis: Bool = true
     ) {
         self.triggerMode = triggerMode
         self.hotKeyPreset = hotKeyPreset
@@ -244,12 +249,19 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.handledCarryoverDateKey = handledCarryoverDateKey
         self.focusedBig3DateKey = focusedBig3DateKey
         self.focusedBig3Text = focusedBig3Text
+        self.focusPreviewMaxChars = Self.clampedFocusPreviewMaxChars(focusPreviewMaxChars)
+        self.focusPreviewEllipsis = focusPreviewEllipsis
+    }
+
+    public static func clampedFocusPreviewMaxChars(_ value: Int) -> Int {
+        min(max(value, 2), 20)
     }
 
     private enum CodingKeys: String, CodingKey {
         case triggerMode, hotKeyPreset, language, timeZoneIdentifier, hoverDwellMilliseconds
         case midnightResetEnabled, showAmbientDots, playSubtleSound
         case storagePath, handledCarryoverDateKey, focusedBig3DateKey, focusedBig3Text
+        case focusPreviewMaxChars, focusPreviewEllipsis
     }
 
     public init(from decoder: Decoder) throws {
@@ -271,6 +283,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         handledCarryoverDateKey = try c.decodeIfPresent(String.self, forKey: .handledCarryoverDateKey)
         focusedBig3DateKey = try c.decodeIfPresent(String.self, forKey: .focusedBig3DateKey)
         focusedBig3Text = try c.decodeIfPresent(String.self, forKey: .focusedBig3Text)
+        let rawChars = try c.decodeIfPresent(Int.self, forKey: .focusPreviewMaxChars) ?? 6
+        focusPreviewMaxChars = Self.clampedFocusPreviewMaxChars(rawChars)
+        focusPreviewEllipsis = try c.decodeIfPresent(Bool.self, forKey: .focusPreviewEllipsis) ?? true
     }
 }
 

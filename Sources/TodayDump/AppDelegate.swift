@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupStatusItem()
         store.onBig3DidChange = { [weak self] in
             self?.updateStatusItemIcon()
+            self?.panelController.refreshVisibilityAndPosition(animated: false)
         }
         updateStatusItemIcon()
         installDayRolloverObservers()
@@ -253,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 346),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 430),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

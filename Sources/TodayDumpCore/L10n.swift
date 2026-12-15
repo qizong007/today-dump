@@ -250,6 +250,12 @@ public struct L10n: Sendable {
     public var hotKeyLabel: String { pick("全局快捷键", "全域快捷鍵", "Shortcut") }
     public var languageLabel: String { pick("语言", "語言", "Language") }
     public var launchAtLoginLabel: String { pick("登录时自动启动", "登入時自動啟動", "Launch at Login") }
+    public var sectionFocusBar: String { pick("专注显示", "專注顯示", "Focus Bar") }
+    public var focusMaxCharsLabel: String { pick("顶栏显示字数", "頂欄顯示字數", "Max Characters") }
+    public func focusCharCountValue(_ count: Int) -> String {
+        pick("\(count) 字", "\(count) 字", "\(count) chars")
+    }
+    public var focusEllipsisLabel: String { pick("超出时显示省略号（…）", "超出時顯示省略號（…）", "Append ellipsis (…) when truncated") }
 
     public var chooseFolderTitle: String { pick("选择 Markdown 文件夹", "選擇 Markdown 資料夾", "Choose Markdown Folder") }
     public var choosePrompt: String { pick("选择", "選擇", "Choose") }

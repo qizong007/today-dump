@@ -107,9 +107,26 @@ struct SettingsView: View {
                         }
                     }
             }
+
+            Section(t.sectionFocusBar) {
+                Stepper(
+                    value: $store.settings.focusPreviewMaxChars,
+                    in: 2...16
+                ) {
+                    HStack {
+                        Text(t.focusMaxCharsLabel)
+                        Spacer()
+                        Text(t.focusCharCountValue(store.settings.focusPreviewMaxChars))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+
+                Toggle(t.focusEllipsisLabel, isOn: $store.settings.focusPreviewEllipsis)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 430, height: 346)
+        .frame(width: 430, height: 430)
     }
 
     private var displayPath: String {

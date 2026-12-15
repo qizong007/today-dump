@@ -193,15 +193,26 @@ struct InboxDrawerView: View {
         .animation(.spring(response: 0.26, dampingFraction: 0.88), value: uiState.showArchiveView)
     }
 
-    // MARK: - Collapsed Ambient Top Strip ("Today" stays fixed across all languages)
+    // MARK: - Collapsed Ambient Top Strip (Shows focused task snippet when focusing, else "Today")
 
     private func collapsedTopStrip(earInset: CGFloat) -> some View {
         let safeHorizontalPadding = earInset + 12
+        let focusLabel = store.collapsedFocusLabel
 
         return HStack(spacing: 0) {
             if uiState.hasCameraHousing {
                 HStack(spacing: 5) {
-                    if uiState.isHoveringTrigger {
+                    if let focusLabel {
+                        Circle()
+                            .fill(accentGold)
+                            .frame(width: 5, height: 5)
+                            .shadow(color: accentGold.opacity(0.75), radius: 2.5)
+                        Text(focusLabel)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    } else if uiState.isHoveringTrigger {
                         Circle()
                             .fill(accentGold.opacity(0.8))
                             .frame(width: 4.5, height: 4.5)
@@ -218,10 +229,24 @@ struct InboxDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                Text("Today")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.62))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let focusLabel {
+                        Circle()
+                            .fill(accentGold)
+                            .frame(width: 5, height: 5)
+                            .shadow(color: accentGold.opacity(0.75), radius: 2.5)
+                        Text(focusLabel)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    } else {
+                        Text("Today")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                }
 
                 Spacer(minLength: 8)
 

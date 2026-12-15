@@ -29,6 +29,9 @@ public final class DumpStore {
                 reconfigureStorageAndReload()
             } else if settings.midnightResetEnabled != oldValue.midnightResetEnabled {
                 refreshMorningCarryoverIfNeeded()
+            } else if settings.focusPreviewMaxChars != oldValue.focusPreviewMaxChars
+                || settings.focusPreviewEllipsis != oldValue.focusPreviewEllipsis {
+                onBig3DidChange?()
             }
         }
     }
@@ -129,6 +132,28 @@ public final class DumpStore {
 
     public var canAddBig3: Bool {
         document.big3Items.count < 3
+    }
+
+    public var focusedBig3Item: Big3Item? {
+        document.big3Items.first(where: { $0.isFocused && !$0.isDone })
+    }
+
+    /// Formatted short label for the collapsed top bar when a Big 3 item is currently in focus.
+    public var collapsedFocusLabel: String? {
+        guard let focused = focusedBig3Item else { return nil }
+        return Self.formatFocusPreview(
+            focused.text,
+            maxChars: settings.focusPreviewMaxChars,
+            appendEllipsis: settings.focusPreviewEllipsis
+        )
+    }
+
+    public static func formatFocusPreview(_ text: String, maxChars: Int, appendEllipsis: Bool) -> String {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = AppSettings.clampedFocusPreviewMaxChars(maxChars)
+        guard cleaned.count > limit else { return cleaned }
+        let prefix = String(cleaned.prefix(limit))
+        return appendEllipsis ? "\(prefix)…" : prefix
     }
 
     /// Previous day's Big 3 candidates available to fill today when today's Big 3 is empty.

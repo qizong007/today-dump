@@ -235,9 +235,19 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
     // MARK: - Setup
 
+    private func currentCollapsedLabelWidth() -> CGFloat {
+        let text = store.collapsedFocusLabel ?? "Today"
+        let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        // Add space for the warm-gold focus dot when focusing
+        return store.collapsedFocusLabel != nil ? textWidth + 12 : textWidth
+    }
+
     private func setupPanel() {
         let initialScreen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first
-        let initialFrame = initialScreen?.bezelMetrics.compactFrame ?? NSRect(x: 500, y: 800, width: 250, height: 32)
+        let labelW = currentCollapsedLabelWidth()
+        let initialFrame = initialScreen?.bezelMetrics.compactFrame(leadingLabelWidth: labelW)
+            ?? NSRect(x: 500, y: 800, width: 250, height: 32)
 
         let panel = ObsidianDrawerPanel(
             contentRect: initialFrame,
@@ -340,7 +350,8 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         currentScreen = screen
         let metrics = screen.bezelMetrics
         currentMetrics = metrics
-        uiState.compactWidth = metrics.compactWidth
+        let labelW = currentCollapsedLabelWidth()
+        uiState.compactWidth = metrics.compactWidth(leadingLabelWidth: labelW)
         uiState.compactHeight = metrics.compactHeight
         uiState.hasCameraHousing = metrics.hasCameraHousing
         uiState.cameraHousingWidth = metrics.hasCameraHousing ? metrics.cameraHousingSize.width : 0
@@ -353,7 +364,9 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         }
 
         guard let metrics = currentMetrics else { return }
-        let frame = metrics.compactFrame
+        let labelW = currentCollapsedLabelWidth()
+        uiState.compactWidth = metrics.compactWidth(leadingLabelWidth: labelW)
+        let frame = metrics.compactFrame(leadingLabelWidth: labelW)
         panel.pinnedTargetFrame = frame
         panel.setFrame(frame, display: true)
         panel.allowsKeyActivation = false
@@ -436,7 +449,8 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         }
 
         guard let metrics = currentMetrics else { return }
-        let inTriggerZone = metrics.hoverTriggerRect.contains(pointer)
+        let labelW = currentCollapsedLabelWidth()
+        let inTriggerZone = metrics.hoverTriggerRect(leadingLabelWidth: labelW).contains(pointer)
         if uiState.isHoveringTrigger != inTriggerZone {
             uiState.isHoveringTrigger = inTriggerZone
         }
@@ -452,8 +466,9 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
                     try? await Task.sleep(for: .milliseconds(dwellMs))
                     guard let self, !Task.isCancelled else { return }
                     self.hoverDwellTask = nil
+                    let currentW = self.currentCollapsedLabelWidth()
                     guard let latestMetrics = self.currentMetrics,
-                          latestMetrics.hoverTriggerRect.contains(NSEvent.mouseLocation) else {
+                          latestMetrics.hoverTriggerRect(leadingLabelWidth: currentW).contains(NSEvent.mouseLocation) else {
                         return
                     }
                     self.expand(source: .hover)

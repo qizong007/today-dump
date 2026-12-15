@@ -443,4 +443,12 @@ struct DumpStoreTests {
         #expect(store.document.big3Items[1].isDone == true)
         #expect(store.document.big3Items[1].isFocused == false)
     }
+
+    @Test("Formats collapsed focus preview with configurable max chars and ellipsis")
+    func focusPreviewFormatting() {
+        #expect(DumpStore.formatFocusPreview("成就系统设计", maxChars: 6, appendEllipsis: true) == "成就系统设计")
+        #expect(DumpStore.formatFocusPreview("成就系统设计方案评审", maxChars: 6, appendEllipsis: true) == "成就系统设计…")
+        #expect(DumpStore.formatFocusPreview("成就系统设计方案评审", maxChars: 4, appendEllipsis: false) == "成就系统")
+        #expect(DumpStore.formatFocusPreview("Launch keynote", maxChars: 6, appendEllipsis: true) == "Launch…")
+    }
 }
