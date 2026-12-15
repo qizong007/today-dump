@@ -451,4 +451,38 @@ struct DumpStoreTests {
         #expect(DumpStore.formatFocusPreview("成就系统设计方案评审", maxChars: 4, appendEllipsis: false) == "成就系统")
         #expect(DumpStore.formatFocusPreview("Launch keynote", maxChars: 6, appendEllipsis: true) == "Launch…")
     }
+
+    @Test("Inbox todos and notes support editing text and drag-reordering persisted to Markdown")
+    func inboxEditAndReorder() throws {
+        let (settingsDir, notesDir) = try makeTempPair()
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let today = utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 0))!
+
+        let settings = AppSettings(timeZoneIdentifier: "UTC", storagePath: notesDir.path)
+        let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings, nowProvider: { today })
+
+        let t1 = try #require(store.capture("任务一"))
+        let t2 = try #require(store.capture("任务二"))
+        let n1 = try #require(store.capture("闪念一", forceTodo: false))
+
+        // Edit text inline
+        store.updateInboxText(t1.id, text: "任务一（已修改）")
+        store.updateInboxText(n1.id, text: "闪念一（补充细节）")
+
+        // Move t1 before t2 (t2 was inserted at 0, so currently [n1, t2, t1])
+        store.moveInboxItem(fromID: t1.id, toID: t2.id)
+
+        let todoTexts = store.document.inbox.filter { $0.kind == .todo }.map(\.text)
+        #expect(todoTexts == ["任务一（已修改）", "任务二"])
+
+        // Verify persisted order in Markdown
+        let md = try String(contentsOf: notesDir.appendingPathComponent("2026-12-15.md"), encoding: .utf8)
+        let r1 = try #require(md.range(of: "任务一（已修改）"))
+        let r2 = try #require(md.range(of: "任务二"))
+        #expect(r1.lowerBound < r2.lowerBound)
+        #expect(md.contains("闪念一（补充细节）"))
+    }
 }

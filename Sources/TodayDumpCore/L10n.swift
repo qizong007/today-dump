@@ -181,6 +181,7 @@ public struct L10n: Sendable {
     public var pinToBig3Help: String { pick("Pin 到 Big 3", "Pin 到 Big 3", "Pin to Big 3") }
     public var toTodoAction: String { pick("转 Todo", "轉 Todo", "To Task") }
     public var copyHelp: String { pick("复制", "複製", "Copy") }
+    public var editHelp: String { pick("编辑（也可双击文字）", "編輯（也可雙擊文字）", "Edit (or double-click text)") }
     public var deleteHelp: String { pick("删除", "刪除", "Delete") }
 
     // MARK: - Archive & History Detail

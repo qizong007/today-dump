@@ -238,9 +238,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     private func currentCollapsedLabelWidth() -> CGFloat {
         let text = store.collapsedFocusLabel ?? "Today"
         let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        // Add space for the warm-gold focus dot when focusing
-        return store.collapsedFocusLabel != nil ? textWidth + 12 : textWidth
+        return (text as NSString).size(withAttributes: [.font: font]).width
     }
 
     private func setupPanel() {

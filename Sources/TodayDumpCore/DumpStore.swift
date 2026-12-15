@@ -233,6 +233,17 @@ public final class DumpStore {
         writeActiveMarkdown()
     }
 
+    public func moveInboxItem(fromID sourceID: UUID, toID destinationID: UUID) {
+        guard sourceID != destinationID,
+              let fromIndex = document.inbox.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = document.inbox.firstIndex(where: { $0.id == destinationID }) else {
+            return
+        }
+        let moved = document.inbox.remove(at: fromIndex)
+        document.inbox.insert(moved, at: toIndex)
+        writeActiveMarkdown()
+    }
+
     public func deleteInboxItem(_ id: UUID) {
         document.inbox.removeAll { $0.id == id }
         writeActiveMarkdown()

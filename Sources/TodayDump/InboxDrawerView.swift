@@ -24,6 +24,10 @@ struct InboxDrawerView: View {
     @State private var editingBig3Text: String = ""
     @State private var draggingBig3ID: UUID? = nil
 
+    @State private var editingInboxID: UUID? = nil
+    @State private var editingInboxText: String = ""
+    @State private var draggingInboxID: UUID? = nil
+
     @State private var hoveringInboxID: UUID? = nil
     @State private var hoveringBig3ID: UUID? = nil
     @State private var hoveringArchiveItemID: UUID? = nil
@@ -34,6 +38,7 @@ struct InboxDrawerView: View {
         case capture
         case newBig3
         case editBig3(UUID)
+        case editInbox(UUID)
     }
     @FocusState private var focusTarget: FocusTarget?
 
@@ -60,15 +65,19 @@ struct InboxDrawerView: View {
             uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         .onChange(of: isAddingBig3Inline) { _, _ in
-            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
         }
         .onChange(of: editingBig3ID) { _, _ in
-            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
+        }
+        .onChange(of: editingInboxID) { _, _ in
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
         }
         .onChange(of: uiState.cancelInlineEditTrigger) { _, _ in
             withAnimation(.easeOut(duration: 0.14)) {
                 isAddingBig3Inline = false
                 editingBig3ID = nil
+                editingInboxID = nil
                 newBig3Text = ""
             }
             focusTarget = .capture
@@ -96,8 +105,10 @@ struct InboxDrawerView: View {
             if !expanded {
                 focusTarget = nil
                 editingBig3ID = nil
+                editingInboxID = nil
                 isAddingBig3Inline = false
                 draggingBig3ID = nil
+                draggingInboxID = nil
                 syncedArchiveItemIDs.removeAll()
                 uiState.isDraggingItem = false
                 uiState.isEditingInline = false
@@ -203,13 +214,9 @@ struct InboxDrawerView: View {
             if uiState.hasCameraHousing {
                 HStack(spacing: 5) {
                     if let focusLabel {
-                        Circle()
-                            .fill(accentGold)
-                            .frame(width: 5, height: 5)
-                            .shadow(color: accentGold.opacity(0.75), radius: 2.5)
                         Text(focusLabel)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.86))
+                            .foregroundStyle(accentGold)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     } else if uiState.isHoveringTrigger {
@@ -229,23 +236,17 @@ struct InboxDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                HStack(spacing: 5) {
-                    if let focusLabel {
-                        Circle()
-                            .fill(accentGold)
-                            .frame(width: 5, height: 5)
-                            .shadow(color: accentGold.opacity(0.75), radius: 2.5)
-                        Text(focusLabel)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.88))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    } else {
-                        Text("Today")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.62))
-                            .lineLimit(1)
-                    }
+                if let focusLabel {
+                    Text(focusLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(accentGold)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    Text("Today")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.62))
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
@@ -643,8 +644,12 @@ struct InboxDrawerView: View {
                     }
             } else {
                 Text(item.text)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.93))
+                    .font(.system(size: 13, weight: item.isFocused && !item.isDone ? .medium : .regular))
+                    .foregroundStyle(
+                        item.isDone
+                            ? Color.white.opacity(0.32)
+                            : (item.isFocused ? accentGold : Color.white.opacity(0.93))
+                    )
                     .strikethrough(item.isDone, color: Color.white.opacity(0.28))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -803,6 +808,22 @@ struct InboxDrawerView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(items) { item in
                             inboxRow(item)
+                                .onDrop(
+                                    of: [UTType.text],
+                                    delegate: Big3ReorderDropDelegate(
+                                        targetID: item.id,
+                                        draggingID: $draggingInboxID,
+                                        isDraggingFlag: Binding(
+                                            get: { uiState.isDraggingItem },
+                                            set: { uiState.isDraggingItem = $0 }
+                                        ),
+                                        onMove: { fromID, toID in
+                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                                store.moveInboxItem(fromID: fromID, toID: toID)
+                                            }
+                                        }
+                                    )
+                                )
                         }
                     }
                     .padding(.vertical, 1)
@@ -874,6 +895,8 @@ struct InboxDrawerView: View {
 
     private func inboxRow(_ item: InboxItem) -> some View {
         let isHovered = hoveringInboxID == item.id
+        let isEditing = editingInboxID == item.id
+        let isBeingDragged = draggingInboxID == item.id
 
         return HStack(alignment: .top, spacing: 9) {
             if item.kind == .todo {
@@ -913,15 +936,39 @@ struct InboxDrawerView: View {
                     .frame(width: 22, height: 20)
             }
 
-            Text(item.text)
-                .font(.system(size: 13))
-                .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.88))
-                .strikethrough(item.isDone, color: Color.white.opacity(0.26))
-                .lineSpacing(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            if isEditing {
+                TextField("", text: $editingInboxText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.white.opacity(0.95))
+                    .lineLimit(1...5)
+                    .focused($focusTarget, equals: .editInbox(item.id))
+                    .onSubmit {
+                        store.updateInboxText(item.id, text: editingInboxText)
+                        editingInboxID = nil
+                        focusTarget = .capture
+                    }
+            } else {
+                Text(item.text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(item.isDone ? Color.white.opacity(0.32) : Color.white.opacity(0.88))
+                    .strikethrough(item.isDone, color: Color.white.opacity(0.26))
+                    .lineSpacing(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        editingInboxText = item.text
+                        editingInboxID = item.id
+                        focusTarget = .editInbox(item.id)
+                    }
+                    .onDrag {
+                        draggingInboxID = item.id
+                        uiState.isDraggingItem = true
+                        return NSItemProvider(object: item.id.uuidString as NSString)
+                    }
+            }
 
-            if isHovered {
+            if isHovered && !isEditing {
                 HStack(spacing: 3) {
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -957,6 +1004,19 @@ struct InboxDrawerView: View {
                     }
 
                     Button {
+                        editingInboxText = item.text
+                        editingInboxID = item.id
+                        focusTarget = .editInbox(item.id)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.editHelp)
+
+                    Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(item.text, forType: .string)
                         store.showMessage(t.msgCopied)
@@ -982,7 +1042,7 @@ struct InboxDrawerView: View {
                     .buttonStyle(.plain)
                     .help(t.deleteHelp)
                 }
-            } else {
+            } else if !isEditing {
                 Text(DateKeyFormatter.timeString(for: item.createdAt, timeZone: store.activeTimeZone))
                     .font(.system(size: 10.5))
                     .monospacedDigit()
@@ -993,10 +1053,18 @@ struct InboxDrawerView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6.5)
         .background {
-            let bgOpacity: Double = isHovered ? 0.05 : 0.0
+            let bgOpacity: Double = isBeingDragged ? 0.09 : (isHovered || isEditing ? 0.055 : 0.0)
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color(white: 1.0, opacity: bgOpacity))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isBeingDragged ? accentGold.opacity(0.45) : (isEditing ? Color.white.opacity(0.18) : Color.clear),
+                            lineWidth: 0.6
+                        )
+                )
         }
+        .opacity(isBeingDragged ? 0.72 : 1.0)
         .onHover { hovering in
             hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
         }
