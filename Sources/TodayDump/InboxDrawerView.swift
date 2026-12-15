@@ -87,25 +87,26 @@ struct InboxDrawerView: View {
     // MARK: - Unified Fluid Morphing Obsidian Shell (Zero View-Swap Flash)
 
     private var morphingShell: some View {
+        let topEarRadius: CGFloat = uiState.isExpanded ? earWidth : 10
         let shape = DrawerSilhouetteShape(
-            topCornerRadius: uiState.isExpanded ? earWidth : 10,
-            bottomCornerRadius: uiState.isExpanded ? 22 : 12
+            topCornerRadius: topEarRadius,
+            bottomCornerRadius: uiState.isExpanded ? 22 : 11
         )
         let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : uiState.compactWidth
 
         return VStack(spacing: 0) {
-            // Top bar seamlessly transitions between collapsed ambient strip and expanded bezel header
-            ZStack {
-                collapsedTopStrip
-                    .opacity(uiState.isExpanded ? 0 : 1)
-                    .allowsHitTesting(!uiState.isExpanded)
-
-                bezelHeader
-                    .padding(.horizontal, earWidth)
-                    .opacity(uiState.isExpanded ? 1 : 0)
-                    .allowsHitTesting(uiState.isExpanded)
+            // Top bar: strictly constrained to targetWidth so hidden expanded header NEVER stretches collapsed strip!
+            Group {
+                if uiState.isExpanded {
+                    bezelHeader
+                        .padding(.horizontal, earWidth)
+                        .transition(.opacity)
+                } else {
+                    collapsedTopStrip(earInset: topEarRadius)
+                        .transition(.opacity)
+                }
             }
-            .frame(height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
+            .frame(width: targetWidth, height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
 
             // Smoothly unfolding drawer body (remains inside the same clipped silhouette)
             if uiState.isExpanded {
@@ -181,36 +182,43 @@ struct InboxDrawerView: View {
 
     // MARK: - Collapsed Ambient Top Strip
 
-    private var collapsedTopStrip: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 5) {
-                if !uiState.hasCameraHousing {
-                    Text("Today")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.52))
-                } else if uiState.isHoveringTrigger {
-                    Circle()
-                        .fill(accentGold.opacity(0.75))
-                        .frame(width: 4.5, height: 4.5)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 18)
+    private func collapsedTopStrip(earInset: CGFloat) -> some View {
+        let safeHorizontalPadding = earInset + 12
 
+        return HStack(spacing: 0) {
             if uiState.hasCameraHousing {
-                Spacer()
-                    .frame(width: max(uiState.cameraHousingWidth - 16, 120))
-            }
+                // Built-in MacBook display: left ear stays quiet, physical camera sits in center, 3 dots sit in right ear
+                HStack(spacing: 5) {
+                    if uiState.isHoveringTrigger {
+                        Circle()
+                            .fill(accentGold.opacity(0.8))
+                            .frame(width: 4.5, height: 4.5)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 5) {
-                if store.settings.showAmbientDots {
+                Spacer()
+                    .frame(width: max(uiState.cameraHousingWidth, 140))
+
+                HStack(spacing: 5) {
                     ambientBig3Dots
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                // External display without camera housing: crisp compact island with label on left & dots on right
+                Text("Today")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                ambientBig3Dots
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.trailing, 18)
         }
+        .padding(.horizontal, safeHorizontalPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Lights up dot-by-dot as Big 3 items are completed.

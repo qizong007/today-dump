@@ -270,4 +270,44 @@ struct DumpStoreTests {
         #expect(store.document.big3Items.map(\.text) == ["未完成的大事"])
         #expect(FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("2026-12-15.md").path))
     }
+
+    @Test("Switching folder migrates existing daily Markdown notes without overwriting collisions")
+    func folderMigrationSafety() throws {
+        let (settingsDir, oldDir) = try makeTempPair()
+        let newDir = oldDir.deletingLastPathComponent().appendingPathComponent("new-notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: newDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = cal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12, minute: 0))!
+
+        // Pre-existing note in target folder to verify collision preservation
+        let collidingFile = newDir.appendingPathComponent("2026-12-13.md")
+        try "# Keep Me".write(to: collidingFile, atomically: true, encoding: .utf8)
+
+        // Old folder has both 2026-12-13.md (collision) and 2026-12-14.md (active)
+        try "# Old Dec 13".write(to: oldDir.appendingPathComponent("2026-12-13.md"), atomically: true, encoding: .utf8)
+
+        let settings = AppSettings(storageMode: .dailyFolder, storagePath: oldDir.path)
+        let store = DumpStore(
+            settingsDirectoryURL: settingsDir,
+            initialSettings: settings,
+            calendar: cal,
+            nowProvider: { day }
+        )
+        store.addBig3(text: "带我去新目录")
+
+        #expect(store.markdownFilesInCurrentFolder().count == 2)
+        let report = store.switchDailyFolder(to: newDir.path, migrateFiles: true)
+        #expect(report == FolderMigrationReport(movedCount: 1, skippedCount: 1))
+
+        // Active Dec 14 note moved and reloaded in new directory
+        #expect(FileManager.default.fileExists(atPath: newDir.appendingPathComponent("2026-12-14.md").path))
+        #expect(!FileManager.default.fileExists(atPath: oldDir.appendingPathComponent("2026-12-14.md").path))
+        #expect(store.document.big3Items.first?.text == "带我去新目录")
+
+        // Colliding Dec 13 file in destination was preserved intact
+        #expect(try String(contentsOf: collidingFile, encoding: .utf8) == "# Keep Me")
+    }
 }

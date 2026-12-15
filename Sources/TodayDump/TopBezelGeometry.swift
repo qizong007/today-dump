@@ -3,21 +3,32 @@ import CoreGraphics
 
 struct DisplayBezelMetrics: Equatable {
     let screenFrame: NSRect
+    let visibleFrame: NSRect
     let cameraHousingSize: NSSize
     let hasCameraHousing: Bool
 
+    /// Exact macOS menu bar height on this screen so the collapsed silhouette sits flush.
+    var menuBarHeight: CGFloat {
+        let measured = screenFrame.maxY - visibleFrame.maxY
+        if measured >= 22 && measured <= 48 {
+            return measured
+        }
+        return hasCameraHousing ? 34 : 26
+    }
+
     var compactWidth: CGFloat {
         if hasCameraHousing {
-            return max(cameraHousingSize.width + 76, 250)
+            // Physical housing in center + generous symmetric ears (52pt each side) so dots have breathing room
+            return max(cameraHousingSize.width + 104, 284)
         }
-        return 192
+        return 172
     }
 
     var compactHeight: CGFloat {
         if hasCameraHousing {
-            return max(cameraHousingSize.height, 32)
+            return max(cameraHousingSize.height, menuBarHeight)
         }
-        return 28
+        return menuBarHeight
     }
 
     var compactFrame: NSRect {
@@ -28,7 +39,7 @@ struct DisplayBezelMetrics: Equatable {
         return NSRect(x: round(originX), y: round(originY), width: round(width), height: round(height))
     }
 
-    func expandedFrame(drawerWidth: CGFloat = 440, canvasHeight: CGFloat = 560, earWidth: CGFloat = 14) -> NSRect {
+    func expandedFrame(drawerWidth: CGFloat = 440, canvasHeight: CGFloat = 580, earWidth: CGFloat = 14) -> NSRect {
         let totalWidth = drawerWidth + earWidth * 2
         let clampedHeight = min(canvasHeight, screenFrame.height - 40)
         let originX = screenFrame.midX - totalWidth / 2
@@ -37,8 +48,8 @@ struct DisplayBezelMetrics: Equatable {
     }
 
     var hoverTriggerRect: NSRect {
-        let triggerWidth = max(compactWidth, 210)
-        let triggerHeight = max(compactHeight + 4, 34)
+        let triggerWidth = max(compactWidth, 180)
+        let triggerHeight = max(compactHeight + 4, 30)
         let originX = screenFrame.midX - triggerWidth / 2
         let originY = screenFrame.maxY - triggerHeight
         return NSRect(x: originX, y: originY, width: triggerWidth, height: triggerHeight)
@@ -61,6 +72,7 @@ extension NSScreen {
         let measured = measuredCameraHousingSize
         return DisplayBezelMetrics(
             screenFrame: frame,
+            visibleFrame: visibleFrame,
             cameraHousingSize: measured,
             hasCameraHousing: measured.width > 0 && measured.height > 0
         )

@@ -7,6 +7,16 @@ public enum Big3PinResult: Equatable, Sendable {
     case notFound
 }
 
+public struct FolderMigrationReport: Equatable, Sendable {
+    public let movedCount: Int
+    public let skippedCount: Int
+
+    public init(movedCount: Int, skippedCount: Int) {
+        self.movedCount = movedCount
+        self.skippedCount = skippedCount
+    }
+}
+
 @MainActor
 @Observable
 public final class DumpStore {
@@ -406,7 +416,80 @@ public final class DumpStore {
         showMessage("已轻装开启今天")
     }
 
-    // MARK: - Storage Linking & Two-Way Reload
+    // MARK: - Storage Linking, Folder Migration & Two-Way Reload
+
+    /// Lists existing `.md` files managed in the current folder so the UI can ask whether to bring them along.
+    public func markdownFilesInCurrentFolder() -> [URL] {
+        guard settings.storageMode == .dailyFolder else { return [] }
+        let folderURL = activeStorageDirectoryURL
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: folderURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        let dateRegex = "^\\d{4}-\\d{2}-\\d{2}$"
+        return files.filter { url in
+            guard url.pathExtension.lowercased() == "md" else { return false }
+            let stem = url.deletingPathExtension().lastPathComponent
+            return stem.range(of: dateRegex, options: .regularExpression) != nil
+        }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    @discardableResult
+    public func switchDailyFolder(to destinationPath: String, migrateFiles: Bool) -> FolderMigrationReport {
+        let fm = FileManager.default
+        let destURL = URL(fileURLWithPath: destinationPath, isDirectory: true).standardizedFileURL
+        let currentURL = activeStorageDirectoryURL.standardizedFileURL
+
+        guard destURL.path != currentURL.path || settings.storageMode != .dailyFolder else {
+            return FolderMigrationReport(movedCount: 0, skippedCount: 0)
+        }
+
+        var moved = 0
+        var skipped = 0
+
+        if migrateFiles && settings.storageMode == .dailyFolder {
+            try? fm.createDirectory(at: destURL, withIntermediateDirectories: true)
+            let filesToMigrate = markdownFilesInCurrentFolder()
+
+            for sourceURL in filesToMigrate {
+                let targetURL = destURL.appendingPathComponent(sourceURL.lastPathComponent)
+                if fm.fileExists(atPath: targetURL.path) {
+                    skipped += 1
+                    continue
+                }
+                do {
+                    try fm.moveItem(at: sourceURL, to: targetURL)
+                    moved += 1
+                } catch {
+                    // Fallback copy + remove across volumes
+                    if (try? fm.copyItem(at: sourceURL, to: targetURL)) != nil {
+                        try? fm.removeItem(at: sourceURL)
+                        moved += 1
+                    } else {
+                        skipped += 1
+                    }
+                }
+            }
+        }
+
+        settings.storageMode = .dailyFolder
+        settings.storagePath = destURL.path
+
+        if migrateFiles {
+            if moved > 0 && skipped > 0 {
+                showMessage("已迁移 \(moved) 份笔记（跳过 \(skipped) 份同名文件）")
+            } else if moved > 0 {
+                showMessage("已将 \(moved) 份笔记迁移到新目录")
+            }
+        }
+
+        return FolderMigrationReport(movedCount: moved, skippedCount: skipped)
+    }
 
     public func setDailyFolder(path: String) {
         settings.storageMode = .dailyFolder
