@@ -107,6 +107,33 @@ hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$FINAL_DMG"
 
 rm -rf "$STAGING_DIR" "$RW_DMG"
 
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" && "${ALLOW_ADHOC:-0}" != "1" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Signing DMG with Developer ID: $SIGN_IDENTITY..."
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$FINAL_DMG"
+  codesign --verify --verbose=2 "$FINAL_DMG"
+else
+  echo "Warning: No 'Developer ID Application' certificate found; DMG is unsigned." >&2
+fi
+
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+  if [[ -z "$SIGN_IDENTITY" ]]; then
+    echo "Error: NOTARY_PROFILE is set, but no Developer ID Application certificate was found to sign the DMG." >&2
+    exit 1
+  fi
+  echo "==> Submitting DMG for Apple notarization (profile: $NOTARY_PROFILE)..."
+  xcrun notarytool submit "$FINAL_DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  echo "==> Stapling notarization ticket to DMG..."
+  xcrun stapler staple "$FINAL_DMG"
+  xcrun stapler validate "$FINAL_DMG"
+  echo "==> Verifying Gatekeeper acceptance for DMG..."
+  spctl -a -t open --context context:primary-signature -v "$FINAL_DMG"
+fi
+
 echo "==> Built styled DMG: $FINAL_DMG"
 ls -lh "$FINAL_DMG"
 shasum -a 256 "$FINAL_DMG"

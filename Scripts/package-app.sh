@@ -68,8 +68,31 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing ${APP_NAME}.app..."
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" && "${ALLOW_ADHOC:-0}" != "1" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Signing ${APP_NAME}.app with Developer ID: $SIGN_IDENTITY..."
+  codesign \
+    --force \
+    --deep \
+    --options runtime \
+    --timestamp \
+    --sign "$SIGN_IDENTITY" \
+    "$APP_DIR"
+  echo "==> Verifying code signature..."
+  codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+else
+  if [[ "${REQUIRE_DEVELOPER_ID:-0}" == "1" ]]; then
+    echo "Error: No 'Developer ID Application' certificate found in Keychain." >&2
+    echo "Install one in Xcode -> Settings -> Accounts -> Manage Certificates, or set CODESIGN_IDENTITY." >&2
+    exit 1
+  fi
+  echo "==> Ad-hoc signing ${APP_NAME}.app (local dev only; will trigger Gatekeeper on other Macs)..."
+  codesign --force --deep --sign - "$APP_DIR"
+fi
 
 if [[ "${1:-}" == "--install" ]]; then
   echo "==> Installing to /Applications/${APP_NAME}.app..."

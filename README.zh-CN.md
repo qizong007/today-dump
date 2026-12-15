@@ -99,7 +99,7 @@ type: today-dump
 
 1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.0-macOS-arm64.dmg`**。
 2. 打开 `.dmg`，将 **Today Dump.app** 拖入 **Applications**。
-3. 打开即可使用（首次运行若遇 macOS 未签名提示，右键选择「打开」或在「隐私与安全性」中放行）。
+3. 打开即可使用（已完成 Developer ID 正式签名与 Apple 官方公证）。
 
 <br />
 

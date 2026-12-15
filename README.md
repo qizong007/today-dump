@@ -99,7 +99,7 @@ type: today-dump
 
 1. Download **`Today-Dump-0.1.0-macOS-arm64.dmg`** from [**Releases**](https://github.com/qizong007/today-dump/releases/latest).
 2. Open the `.dmg` and drag **Today Dump.app** into **Applications**.
-3. Launch **Today Dump** (if macOS asks on first run for an ad-hoc signed build, right-click → **Open**).
+3. Launch **Today Dump** — signed with Developer ID and notarized by Apple.
 
 <br />
 
