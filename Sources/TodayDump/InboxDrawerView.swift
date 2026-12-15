@@ -191,12 +191,6 @@ struct InboxDrawerView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !uiState.isExpanded {
-                onRequestExpand()
-            }
-        }
         .animation(.easeOut(duration: 0.18), value: store.transientMessage)
         .animation(.spring(response: 0.26, dampingFraction: 0.88), value: uiState.showArchiveView)
     }
@@ -238,6 +232,10 @@ struct InboxDrawerView: View {
         }
         .padding(.horizontal, safeHorizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onRequestExpand()
+        }
     }
 
     private var ambientBig3Dots: some View {
@@ -465,11 +463,6 @@ struct InboxDrawerView: View {
                 VStack(spacing: 5) {
                     ForEach(Array(store.document.big3Items.enumerated()), id: \.element.id) { index, item in
                         big3ItemRow(item: item, index: index)
-                            .onDrag {
-                                draggingBig3ID = item.id
-                                uiState.isDraggingItem = true
-                                return NSItemProvider(object: item.id.uuidString as NSString)
-                            }
                             .onDrop(
                                 of: [UTType.text],
                                 delegate: Big3ReorderDropDelegate(
@@ -540,7 +533,7 @@ struct InboxDrawerView: View {
         let isHovered = hoveringBig3ID == item.id
         let isBeingDragged = draggingBig3ID == item.id
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             ZStack {
                 if isHovered && store.activeBig3Count > 1 {
                     Image(systemName: "line.3.horizontal")
@@ -553,19 +546,32 @@ struct InboxDrawerView: View {
                         .foregroundStyle(accentGold.opacity(0.52))
                 }
             }
-            .frame(width: 16)
+            .frame(width: 16, height: 22)
+            .contentShape(Rectangle())
+            .onDrag {
+                draggingBig3ID = item.id
+                uiState.isDraggingItem = true
+                return NSItemProvider(object: item.id.uuidString as NSString)
+            }
 
+            // Solid 24x24 hit target isolated from drag gestures so clicks always fire immediately
             Button {
-                let completed = store.toggleBig3(id: item.id)
-                if completed { performCompletionFeedback() }
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                    let completed = store.toggleBig3(id: item.id)
+                    if completed { performCompletionFeedback() }
+                }
             } label: {
                 ZStack {
+                    Color.white.opacity(0.001)
                     Circle()
-                        .strokeBorder(
-                            item.isDone ? doneGreen : accentGold.opacity(0.62),
-                            lineWidth: 1.5
+                        .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    item.isDone ? doneGreen : accentGold.opacity(0.70),
+                                    lineWidth: 1.5
+                                )
                         )
-                        .background(Circle().fill(item.isDone ? doneGreen : Color.clear))
                         .frame(width: 16, height: 16)
 
                     if item.isDone {
@@ -574,6 +580,8 @@ struct InboxDrawerView: View {
                             .foregroundStyle(Color.black)
                     }
                 }
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -600,6 +608,11 @@ struct InboxDrawerView: View {
                         editingBig3Text = item.text
                         editingBig3ID = item.id
                         focusTarget = .editBig3(item.id)
+                    }
+                    .onDrag {
+                        draggingBig3ID = item.id
+                        uiState.isDraggingItem = true
+                        return NSItemProvider(object: item.id.uuidString as NSString)
                     }
             }
 
@@ -654,60 +667,10 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - Section 2: Unified Inbox
+    // MARK: - Section 2: Unified Inbox (Stream above, Capture Dock anchored at bottom)
 
     private var inboxSection: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        isTodoMode.toggle()
-                    }
-                    focusTarget = .capture
-                } label: {
-                    Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.09))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(t.toggleModeHelp)
-
-                TextField(
-                    "",
-                    text: $captureText,
-                    prompt: Text(effectiveTodoMode ? t.captureTodoPlaceholder : t.captureNotePlaceholder)
-                        .foregroundStyle(Color.white.opacity(0.28)),
-                    axis: .vertical
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(Color.white.opacity(0.94))
-                .lineLimit(1...4)
-                .focused($focusTarget, equals: .capture)
-                .onSubmit {
-                    submitCapture()
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(focusTarget == .capture ? 0.075 : 0.048))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                Color.white.opacity(focusTarget == .capture ? 0.22 : 0.085),
-                                lineWidth: 0.6
-                            )
-                    )
-            )
-
+        VStack(spacing: 8) {
             // Progressive disclosure: only show filter chrome when inbox actually needs filtering or cleanup
             if shouldShowFilterBar {
                 HStack(spacing: 4) {
@@ -762,6 +725,58 @@ struct InboxDrawerView: View {
                 }
                 .frame(maxHeight: 210)
             }
+
+            // Capture input dock anchored cleanly at the bottom
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        isTodoMode.toggle()
+                    }
+                    focusTarget = .capture
+                } label: {
+                    Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.09))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(t.toggleModeHelp)
+
+                TextField(
+                    "",
+                    text: $captureText,
+                    prompt: Text(effectiveTodoMode ? t.captureTodoPlaceholder : t.captureNotePlaceholder)
+                        .foregroundStyle(Color.white.opacity(0.28)),
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.white.opacity(0.94))
+                .lineLimit(1...4)
+                .focused($focusTarget, equals: .capture)
+                .onSubmit {
+                    submitCapture()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(focusTarget == .capture ? 0.075 : 0.048))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(focusTarget == .capture ? 0.22 : 0.085),
+                                lineWidth: 0.6
+                            )
+                    )
+            )
+            .padding(.top, 2)
         }
     }
 
@@ -779,15 +794,21 @@ struct InboxDrawerView: View {
         return HStack(alignment: .top, spacing: 9) {
             if item.kind == .todo {
                 Button {
-                    store.toggleInboxTodo(item.id)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                        store.toggleInboxTodo(item.id)
+                    }
                 } label: {
                     ZStack {
+                        Color.white.opacity(0.001)
                         Circle()
-                            .strokeBorder(
-                                item.isDone ? doneGreen : Color.white.opacity(0.34),
-                                lineWidth: 1.4
+                            .fill(item.isDone ? doneGreen : Color.white.opacity(0.001))
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        item.isDone ? doneGreen : Color.white.opacity(0.42),
+                                        lineWidth: 1.4
+                                    )
                             )
-                            .background(Circle().fill(item.isDone ? doneGreen : Color.clear))
                             .frame(width: 15, height: 15)
 
                         if item.isDone {
@@ -796,15 +817,16 @@ struct InboxDrawerView: View {
                                 .foregroundStyle(Color.black)
                         }
                     }
-                    .padding(.top, 2)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.top, -1)
             } else {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 2.5, height: 13)
-                    .padding(.horizontal, 6)
-                    .padding(.top, 3)
+                    .frame(width: 22, height: 20)
             }
 
             Text(item.text)
