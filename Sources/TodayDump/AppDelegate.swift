@@ -11,7 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
-    private var appearanceObservation: NSKeyValueObservation?
+    private struct StatusIconSignature: Equatable {
+        let doneStates: [Bool]
+        let activeStates: [Bool]
+        let isDarkBar: Bool
+    }
+    private var lastIconSignature: StatusIconSignature?
+    private var themeChangeObserver: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -41,22 +47,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: 30)
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(handleStatusBarClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.toolTip = "Today Dump"
-            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                Task { @MainActor in
-                    self?.updateStatusItemIcon()
-                }
+        }
+
+        // Observe system light/dark theme switches instead of KVO on the status button itself
+        // (KVO on NSStatusBarButton.effectiveAppearance re-triggers on setImage and causes a 100% CPU loop).
+        themeChangeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.updateStatusItemIcon(force: true)
             }
         }
     }
 
-    /// Renders a crisp 3-dot (or N-dot) menu bar icon that lights up as Big 3 items are completed.
-    private func updateStatusItemIcon() {
+    /// Renders a crisp dot menu bar icon that lights up as Big 3 items are completed.
+    /// Memoized by signature so AppKit never redraws unless state or theme genuinely changes.
+    private func updateStatusItemIcon(force: Bool = false) {
         guard let button = statusItem.button else { return }
 
         let items = store.document.big3Items
@@ -69,20 +83,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let isDarkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let signature = StatusIconSignature(
+            doneStates: doneStates,
+            activeStates: activeStates,
+            isDarkBar: isDarkBar
+        )
+
+        if !force && signature == lastIconSignature {
+            return
+        }
+        lastIconSignature = signature
+
         let dotDiameter: CGFloat = 4.6
         let spacing: CGFloat = 3.4
-        let horizontalPad: CGFloat = 3.5
-        let width = horizontalPad * 2 + CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
+        let totalContentWidth = CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
+        let width: CGFloat = 28
         let height: CGFloat = 18
+        let startX = (width - totalContentWidth) / 2
 
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
             let centerY = rect.midY
             for i in 0..<totalDots {
-                let x = horizontalPad + CGFloat(i) * (dotDiameter + spacing)
+                let x = startX + CGFloat(i) * (dotDiameter + spacing)
                 let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
 
                 if doneStates[i] {
-                    // Lit-up emerald dot with subtle luminance glow
                     let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
                     NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
                     NSBezierPath(ovalIn: glowRect).fill()
@@ -90,7 +115,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
                     NSBezierPath(ovalIn: dotRect).fill()
                 } else if activeStates[i] {
-                    // Active incomplete Big 3: crisp unfilled ring ready to light up
                     let ringColor = isDarkBar
                         ? NSColor.white.withAlphaComponent(0.62)
                         : NSColor.black.withAlphaComponent(0.58)
@@ -99,7 +123,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     path.lineWidth = 1.15
                     path.stroke()
                 } else {
-                    // Empty resting dot
                     let dimColor = isDarkBar
                         ? NSColor.white.withAlphaComponent(0.32)
                         : NSColor.black.withAlphaComponent(0.28)
