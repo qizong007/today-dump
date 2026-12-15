@@ -191,6 +191,35 @@ public struct L10n: Sendable {
     public var reminderMentionNavHint: String { pick("↑↓←→ 选择 · ↵ 确认", "↑↓←→ 選擇 · ↵ 確認", "↑↓←→ select · ↵ pick") }
     public var reminderNextHourTag: String { pick("整点", "整點", "Next hr") }
 
+    // MARK: - Routine Settings
+    public var settingsTabGeneral: String { pick("通用", "一般", "General") }
+    public var settingsTabRoutine: String { pick("每日 Routine", "每日 Routine", "Daily Routine") }
+    public var sectionRoutineFile: String { pick("Routine 模板文件", "Routine 範本檔案", "Routine Template File") }
+    public var sectionRoutineList: String { pick("每日待办模板", "每日待辦範本", "Daily Todo Templates") }
+    public var routineDescription: String {
+        pick(
+            "每天进入新的一天时，会自动将以下模板作为待办插入今日 Tasks（支持 @10:00 设提醒）。",
+            "每天進入新的一天時，會自動將以下範本作為待辦插入今日 Tasks（支援 @10:00 設提醒）。",
+            "Automatically inserted into today's Tasks at the start of each new day (supports @10:00 reminders)."
+        )
+    }
+    public var routineAddPlaceholder: String {
+        pick("添加一条每日待办… 如：晨间复盘 @09:00", "新增一條每日待辦… 如：晨間覆盤 @09:00", "Add a daily routine… e.g. Morning review @09:00")
+    }
+    public var routineAddButton: String { pick("添加", "新增", "Add") }
+    public var routineEmptyHint: String {
+        pick("还没有 Routine 模板。添加后每天会自动插入今日待办。", "還沒有 Routine 範本。新增後每天會自動插入今日待辦。", "No routines yet. Items added here will be inserted into Tasks every morning.")
+    }
+    public var routineApplyTodayButton: String { pick("立即插入今日待办", "立即插入今日待辦", "Insert into Today Now") }
+    public var routineOpenFileHelp: String { pick("在 Finder 中显示 routines.md", "在 Finder 中顯示 routines.md", "Reveal routines.md in Finder") }
+    public func msgRoutinesApplied(_ count: Int) -> String {
+        if count == 0 {
+            return pick("今日已包含全部 Routine 待办", "今日已包含全部 Routine 待辦", "All routines are already in today's tasks")
+        }
+        return pick("已将 \(count) 项 Routine 插入今日待办", "已將 \(count) 項 Routine 插入今日待辦", "Inserted \(count) routine tasks into today")
+    }
+    public var menuRoutineSettings: String { pick("每日 Routine…", "每日 Routine…", "Daily Routine…") }
+
     // MARK: - Capture & Inbox
     public var modeTodo: String { "Todo" }
     public var modeNote: String { "Note" }

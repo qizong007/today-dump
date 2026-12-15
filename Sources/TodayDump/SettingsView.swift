@@ -1,17 +1,39 @@
 import AppKit
+import Observation
 import SwiftUI
 import TodayDumpCore
 
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case routine
+
+    var id: String { rawValue }
+}
+
+@MainActor
+@Observable
+final class SettingsWindowState {
+    var selectedTab: SettingsTab = .general
+}
+
 struct SettingsView: View {
     @Bindable var store: DumpStore
+    @Bindable var windowState: SettingsWindowState
     let onHotKeyChanged: (HotKeyPreset) -> Void
     let onTriggerModeChanged: () -> Void
     let onLanguageChanged: () -> Void
     let onQuit: () -> Void
 
     @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
+    @State private var newRoutineText: String = ""
+    @State private var editingRoutineID: UUID? = nil
+    @State private var editingRoutineText: String = ""
+    @State private var editingReminderRoutineID: UUID? = nil
+    @State private var routineReminderInput: String = ""
+    @State private var routineApplyFeedback: String? = nil
 
     private var t: L10n { store.l10n }
+    private let alertRed = Color(red: 0.96, green: 0.32, blue: 0.32)
 
     private var appVersionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
@@ -20,7 +42,61 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
+            // Clean segmented tab header: General | Daily Routine
+            Picker("", selection: $windowState.selectedTab) {
+                Text(t.settingsTabGeneral).tag(SettingsTab.general)
+                Text(t.settingsTabRoutine).tag(SettingsTab.routine)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            if windowState.selectedTab == .general {
+                generalTabView
+            } else {
+                routineTabView
+            }
+
+            Divider()
+
+            HStack {
+                Text(appVersionText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button(role: .destructive) {
+                    onQuit()
+                } label: {
+                    Text(t.menuQuit)
+                }
+                .controlSize(.regular)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+        }
+        .frame(width: 460, height: 540)
+        .onChange(of: windowState.selectedTab) { _, tab in
+            if tab == .routine {
+                store.reloadRoutinesFromDisk()
+                routineApplyFeedback = nil
+            }
+        }
+        .onAppear {
+            if windowState.selectedTab == .routine {
+                store.reloadRoutinesFromDisk()
+            }
+        }
+    }
+
+    // MARK: - Tab 1: General
+
+    private var generalTabView: some View {
+        Form {
             Section(t.sectionStorage) {
                 HStack(spacing: 8) {
                     if let vault = store.detectedObsidianVault {
@@ -135,35 +211,281 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-
-        Divider()
-
-        HStack {
-            Text(appVersionText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button(role: .destructive) {
-                onQuit()
-            } label: {
-                Text(t.menuQuit)
-            }
-            .controlSize(.regular)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        }
-        .frame(width: 430, height: 500)
     }
 
-    private var displayPath: String {
-        let home = NSHomeDirectory()
-        if store.settings.storagePath.hasPrefix(home) {
-            return "~" + store.settings.storagePath.dropFirst(home.count)
+    // MARK: - Tab 2: Daily Routine Templates
+
+    private var routineTabView: some View {
+        Form {
+            Section(t.sectionRoutineFile) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        if let vault = store.detectedObsidianVault {
+                            ObsidianGemIcon(size: 14)
+                                .help(t.detectedVaultHelp(vault.vaultName))
+                        } else {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text(routineDisplayPath)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+
+                        Spacer()
+
+                        Button {
+                            revealRoutineInFinder()
+                        } label: {
+                            Image(systemName: "arrow.up.forward.square")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.borderless)
+                        .help(t.routineOpenFileHelp)
+                    }
+
+                    Text(t.routineDescription)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Section(t.sectionRoutineList) {
+                HStack(spacing: 8) {
+                    TextField(t.routineAddPlaceholder, text: $newRoutineText)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            addNewRoutine()
+                        }
+
+                    if let preview = CaptureParser.detectReminderPreview(newRoutineText, isTodo: true) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "alarm.fill")
+                                .font(.system(size: 9))
+                            Text(preview.formatted)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(alertRed)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(alertRed.opacity(0.14)))
+                    }
+
+                    Button(t.routineAddButton) {
+                        addNewRoutine()
+                    }
+                    .disabled(newRoutineText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if store.routines.isEmpty {
+                    Text(t.routineEmptyHint)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 8)
+                } else {
+                    ForEach(Array(store.routines.enumerated()), id: \.element.id) { index, item in
+                        routineRow(item, index: index, total: store.routines.count)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        let count = store.applyRoutinesToToday(markApplied: true)
+                        routineApplyFeedback = t.msgRoutinesApplied(count)
+                    } label: {
+                        Label(t.routineApplyTodayButton, systemImage: "arrow.down.doc")
+                    }
+                    .disabled(store.routines.isEmpty)
+
+                    if let feedback = routineApplyFeedback {
+                        Text(feedback)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+                }
+            }
         }
-        return store.settings.storagePath
+        .formStyle(.grouped)
+    }
+
+    private func routineRow(_ item: RoutineItem, index: Int, total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                if editingRoutineID == item.id {
+                    TextField("", text: $editingRoutineText)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            store.updateRoutine(id: item.id, text: editingRoutineText)
+                            editingRoutineID = nil
+                        }
+                } else {
+                    Text(item.text)
+                        .font(.system(size: 12.5))
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            editingRoutineText = item.text
+                            editingRoutineID = item.id
+                        }
+                }
+
+                if let time = item.reminderTime {
+                    Button {
+                        toggleRoutineReminderEditor(for: item)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "alarm.fill")
+                                .font(.system(size: 9))
+                            Text(time.formatted)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(alertRed)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(alertRed.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.editReminderHelp)
+                } else {
+                    Button {
+                        toggleRoutineReminderEditor(for: item)
+                    } label: {
+                        Image(systemName: "clock")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(t.setReminderHelp)
+                }
+
+                if total > 1 {
+                    HStack(spacing: 2) {
+                        Button {
+                            store.moveRoutine(id: item.id, by: -1)
+                        } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(index == 0)
+
+                        Button {
+                            store.moveRoutine(id: item.id, by: 1)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(index == total - 1)
+                    }
+                }
+
+                Button {
+                    if editingReminderRoutineID == item.id {
+                        editingReminderRoutineID = nil
+                    }
+                    store.removeRoutine(id: item.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(t.deleteHelp)
+            }
+
+            if editingReminderRoutineID == item.id {
+                HStack(spacing: 6) {
+                    TextField(t.reminderInputPlaceholder, text: $routineReminderInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .frame(width: 110)
+                        .onSubmit {
+                            saveRoutineReminder(for: item.id)
+                        }
+
+                    Button(t.saveReminderButton) {
+                        saveRoutineReminder(for: item.id)
+                    }
+                    .controlSize(.small)
+                    .disabled(ReminderTime.parseInput(routineReminderInput) == nil)
+
+                    if item.reminderTime != nil {
+                        Button(t.clearReminderButton) {
+                            store.setRoutineReminder(id: item.id, time: nil)
+                            editingReminderRoutineID = nil
+                        }
+                        .controlSize(.small)
+                    }
+
+                    Button(t.cancelButton) {
+                        editingReminderRoutineID = nil
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderless)
+
+                    Spacer()
+                }
+                .padding(.leading, 19)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func addNewRoutine() {
+        if store.addRoutine(text: newRoutineText) != nil {
+            newRoutineText = ""
+            routineApplyFeedback = nil
+        }
+    }
+
+    private func toggleRoutineReminderEditor(for item: RoutineItem) {
+        if editingReminderRoutineID == item.id {
+            editingReminderRoutineID = nil
+            return
+        }
+        editingReminderRoutineID = item.id
+        routineReminderInput = item.reminderTime?.formatted ?? "09:00"
+    }
+
+    private func saveRoutineReminder(for id: UUID) {
+        guard let parsed = ReminderTime.parseInput(routineReminderInput) else { return }
+        store.setRoutineReminder(id: id, time: parsed)
+        editingReminderRoutineID = nil
+    }
+
+    // MARK: - Helpers
+
+    private var displayPath: String {
+        abbreviateHome(store.settings.storagePath)
+    }
+
+    private var routineDisplayPath: String {
+        abbreviateHome(store.routineFileURL.path)
+    }
+
+    private func abbreviateHome(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
     }
 
     private var isCustomLocation: Bool {
@@ -221,5 +543,15 @@ struct SettingsView: View {
         } else {
             NSWorkspace.shared.open(store.activeStorageDirectoryURL)
         }
+    }
+
+    private func revealRoutineInFinder() {
+        let fileURL = store.routineFileURL
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            try? FileManager.default.createDirectory(at: store.routineFolderURL, withIntermediateDirectories: true)
+            let initial = RoutineDocumentCodec.render(store.routines)
+            try? initial.write(to: fileURL, atomically: true, encoding: .utf8)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
     }
 }

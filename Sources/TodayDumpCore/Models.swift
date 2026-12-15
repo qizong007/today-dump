@@ -330,6 +330,22 @@ public struct ReminderSuggestion: Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
+public struct RoutineItem: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public var text: String
+    public var reminderTime: ReminderTime?
+
+    public init(
+        id: UUID = UUID(),
+        text: String,
+        reminderTime: ReminderTime? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.reminderTime = reminderTime
+    }
+}
+
 public struct ActiveReminder: Equatable, Identifiable, Sendable {
     public enum Target: Equatable, Hashable, Sendable {
         case big3(UUID)
@@ -555,6 +571,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Dismissed reminder signatures for the active day so reloads / restarts don't re-alert.
     public var dismissedReminderDateKey: String?
     public var dismissedReminderKeys: [String]
+    /// Last date key on which daily routine templates were auto-injected into today's tasks.
+    public var appliedRoutineDateKey: String?
 
     public var resolvedTimeZone: TimeZone {
         if let id = timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
@@ -591,7 +609,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         focusPreviewMaxChars: Int = 6,
         focusPreviewEllipsis: Bool = true,
         dismissedReminderDateKey: String? = nil,
-        dismissedReminderKeys: [String] = []
+        dismissedReminderKeys: [String] = [],
+        appliedRoutineDateKey: String? = nil
     ) {
         self.triggerMode = triggerMode
         self.hotKeyPreset = hotKeyPreset
@@ -609,6 +628,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.focusPreviewEllipsis = focusPreviewEllipsis
         self.dismissedReminderDateKey = dismissedReminderDateKey
         self.dismissedReminderKeys = dismissedReminderKeys
+        self.appliedRoutineDateKey = appliedRoutineDateKey
     }
 
     public static func clampedFocusPreviewMaxChars(_ value: Int) -> Int {
@@ -621,6 +641,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case storagePath, handledCarryoverDateKey, focusedBig3DateKey, focusedBig3Text
         case focusPreviewMaxChars, focusPreviewEllipsis
         case dismissedReminderDateKey, dismissedReminderKeys
+        case appliedRoutineDateKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -647,6 +668,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         focusPreviewEllipsis = try c.decodeIfPresent(Bool.self, forKey: .focusPreviewEllipsis) ?? true
         dismissedReminderDateKey = try c.decodeIfPresent(String.self, forKey: .dismissedReminderDateKey)
         dismissedReminderKeys = try c.decodeIfPresent([String].self, forKey: .dismissedReminderKeys) ?? []
+        appliedRoutineDateKey = try c.decodeIfPresent(String.self, forKey: .appliedRoutineDateKey)
     }
 }
 

@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyManager: GlobalHotKeyManager!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
+    private let settingsWindowState = SettingsWindowState()
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
     private var reminderTimer: Timer?
@@ -228,6 +229,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let routineItem = NSMenuItem(
+            title: t.menuRoutineSettings,
+            action: #selector(menuOpenRoutines),
+            keyEquivalent: ""
+        )
+        routineItem.target = self
+        menu.addItem(routineItem)
+
         let openFolderItem = NSMenuItem(
             title: t.menuRevealMarkdown,
             action: #selector(menuRevealMarkdown),
@@ -256,7 +265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuOpenSettings() {
-        openSettingsWindow()
+        openSettingsWindow(tab: .general)
+    }
+
+    @objc private func menuOpenRoutines() {
+        openSettingsWindow(tab: .routine)
     }
 
     @objc private func menuRevealMarkdown() {
@@ -272,7 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
-    private func openSettingsWindow() {
+    private func openSettingsWindow(tab: SettingsTab = .general) {
+        settingsWindowState.selectedTab = tab
+
         if let existing = settingsWindow {
             existing.title = store.l10n.settingsWindowTitle
             existing.makeKeyAndOrderFront(nil)
@@ -282,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let settingsView = SettingsView(
             store: store,
+            windowState: settingsWindowState,
             onHotKeyChanged: { [weak self] preset in
                 self?.hotKeyManager.register(preset: preset)
             },
@@ -298,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 540),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

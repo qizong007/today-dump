@@ -39,6 +39,7 @@ public final class DumpStore {
     public private(set) var detectedObsidianVault: DetectedObsidianVault?
     public private(set) var transientMessage: String?
     public private(set) var activeDueReminders: [ActiveReminder] = []
+    public private(set) var routines: [RoutineItem] = []
 
     /// Invoked whenever Big 3 items, completion states, or top-bar reminder state change.
     public var onBig3DidChange: (() -> Void)?
@@ -114,6 +115,15 @@ public final class DumpStore {
 
     public var activeStorageDirectoryURL: URL {
         URL(fileURLWithPath: settings.storagePath, isDirectory: true)
+    }
+
+    /// Dedicated subfolder for routine todo templates (`<storagePath>/Routines/routines.md`).
+    public var routineFolderURL: URL {
+        activeStorageDirectoryURL.appendingPathComponent("Routines", isDirectory: true)
+    }
+
+    public var routineFileURL: URL {
+        routineFolderURL.appendingPathComponent("routines.md")
     }
 
     private static func activeFileURL(for settings: AppSettings, dateKey: String) -> URL {
@@ -687,6 +697,7 @@ public final class DumpStore {
             resetReminderSessionStateForNewDay()
 
             loadActiveFileFromDiskIfPresent()
+            applyRoutinesForActiveDayIfNeeded()
             refreshArchivesFromFolder()
             refreshMorningCarryoverIfNeeded()
             evaluateReminders(emitTrigger: false)
@@ -695,6 +706,7 @@ public final class DumpStore {
             return true
         } else {
             reloadFromDisk(force: true)
+            applyRoutinesForActiveDayIfNeeded()
             return false
         }
     }
@@ -792,6 +804,18 @@ public final class DumpStore {
                     }
                 }
             }
+
+            // Also migrate Routines/routines.md if present in the old folder
+            let oldRoutineFile = currentURL.appendingPathComponent("Routines/routines.md")
+            let newRoutineFolder = destURL.appendingPathComponent("Routines", isDirectory: true)
+            let newRoutineFile = newRoutineFolder.appendingPathComponent("routines.md")
+            if fm.fileExists(atPath: oldRoutineFile.path), !fm.fileExists(atPath: newRoutineFile.path) {
+                try? fm.createDirectory(at: newRoutineFolder, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: oldRoutineFile, to: newRoutineFile)) == nil,
+                   (try? fm.copyItem(at: oldRoutineFile, to: newRoutineFile)) != nil {
+                    try? fm.removeItem(at: oldRoutineFile)
+                }
+            }
         }
 
         settings.storagePath = destURL.path
@@ -849,6 +873,139 @@ public final class DumpStore {
             syncStatus = force ? .ready(fileURL.lastPathComponent) : .reloadedFromDisk(nowProvider())
             evaluateReminders(emitTrigger: !force)
             onBig3DidChange?()
+        } catch {
+            syncStatus = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Daily Routine Templates (`Routines/routines.md`)
+
+    public func reloadRoutinesFromDisk() {
+        let url = routineFileURL
+        guard FileManager.default.fileExists(atPath: url.path),
+              let content = try? String(contentsOf: url, encoding: .utf8) else {
+            routines = []
+            return
+        }
+        routines = RoutineDocumentCodec.parse(content)
+    }
+
+    @discardableResult
+    public func addRoutine(text: String, reminderTime: ReminderTime? = nil) -> RoutineItem? {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let extracted = ReminderTime.extractAtToken(from: cleaned)
+        guard !extracted.text.isEmpty else { return nil }
+
+        let item = RoutineItem(
+            text: extracted.text,
+            reminderTime: extracted.reminder ?? reminderTime
+        )
+        routines.append(item)
+        if settings.appliedRoutineDateKey == nil {
+            settings.appliedRoutineDateKey = document.activeDateKey
+        }
+        writeRoutinesMarkdown()
+        return item
+    }
+
+    public func updateRoutine(id: UUID, text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let idx = routines.firstIndex(where: { $0.id == id }) else { return }
+        let extracted = ReminderTime.extractAtToken(from: cleaned)
+        guard !extracted.text.isEmpty else { return }
+        routines[idx].text = extracted.text
+        if let newReminder = extracted.reminder {
+            routines[idx].reminderTime = newReminder
+        }
+        writeRoutinesMarkdown()
+    }
+
+    public func setRoutineReminder(id: UUID, time: ReminderTime?) {
+        guard let idx = routines.firstIndex(where: { $0.id == id }) else { return }
+        routines[idx].reminderTime = time
+        writeRoutinesMarkdown()
+    }
+
+    public func removeRoutine(id: UUID) {
+        let before = routines.count
+        routines.removeAll { $0.id == id }
+        guard routines.count != before else { return }
+        writeRoutinesMarkdown()
+    }
+
+    public func moveRoutine(id: UUID, by offset: Int) {
+        guard let index = routines.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + offset
+        guard routines.indices.contains(target), target != index else { return }
+        let item = routines.remove(at: index)
+        routines.insert(item, at: target)
+        writeRoutinesMarkdown()
+    }
+
+    /// Inserts all routine templates not already present in today's Tasks / Big 3 into today's Inbox as Todos.
+    @discardableResult
+    public func applyRoutinesToToday(markApplied: Bool = true) -> Int {
+        reloadRoutinesFromDisk()
+        guard !routines.isEmpty else {
+            if markApplied {
+                settings.appliedRoutineDateKey = document.activeDateKey
+            }
+            return 0
+        }
+
+        var existingTexts = Set<String>()
+        for item in document.big3Items {
+            existingTexts.insert(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        for item in document.inbox where item.kind == .todo {
+            existingTexts.insert(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let now = nowProvider()
+        var inserted = 0
+        for routine in routines {
+            let key = routine.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, !existingTexts.contains(key) else { continue }
+            existingTexts.insert(key)
+            document.inbox.append(
+                InboxItem(
+                    kind: .todo,
+                    text: routine.text,
+                    isDone: false,
+                    reminderTime: routine.reminderTime,
+                    createdAt: now
+                )
+            )
+            inserted += 1
+        }
+
+        if markApplied {
+            settings.appliedRoutineDateKey = document.activeDateKey
+        }
+
+        if inserted > 0 {
+            writeActiveMarkdown()
+            evaluateReminders(emitTrigger: true)
+            showMessage(l10n.msgRoutinesApplied(inserted))
+        }
+        return inserted
+    }
+
+    private func applyRoutinesForActiveDayIfNeeded() {
+        reloadRoutinesFromDisk()
+        guard settings.appliedRoutineDateKey != document.activeDateKey else { return }
+        guard !routines.isEmpty else { return }
+        _ = applyRoutinesToToday(markApplied: true)
+    }
+
+    private func writeRoutinesMarkdown() {
+        do {
+            try FileManager.default.createDirectory(at: routineFolderURL, withIntermediateDirectories: true)
+            let content = RoutineDocumentCodec.render(routines)
+            guard let data = content.data(using: .utf8) else { return }
+            try data.write(to: routineFileURL, options: .atomic)
         } catch {
             syncStatus = .failed(error.localizedDescription)
         }
@@ -1033,6 +1190,7 @@ public final class DumpStore {
         document.extraTrailingContent = nil
 
         loadActiveFileFromDiskIfPresent()
+        applyRoutinesForActiveDayIfNeeded()
         refreshArchivesFromFolder()
         refreshMorningCarryoverIfNeeded()
         evaluateReminders(emitTrigger: false)

@@ -757,4 +757,60 @@ struct ReminderTests {
         let exactSug = ReminderTime.suggestions(forQuery: "14:35", now: now, timeZone: tz)
         #expect(exactSug.map(\.time) == [ReminderTime(hour: 14, minute: 35)!])
     }
+
+    @Test("RoutineDocumentCodec round-trips routine templates and DumpStore auto-inserts them on a new day")
+    @MainActor
+    func routineCodecAndDailyAutoInsert() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("today-dump-routines-\(UUID().uuidString)", isDirectory: true)
+        let settingsDir = root.appendingPathComponent("settings", isDirectory: true)
+        let notesDir = root.appendingPathComponent("notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: settingsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1 = utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 0))!
+        let day2 = utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 8, minute: 30))!
+        var currentNow = day1
+
+        let settings = AppSettings(timeZoneIdentifier: "UTC", storagePath: notesDir.path)
+        let store = DumpStore(
+            settingsDirectoryURL: settingsDir,
+            initialSettings: settings,
+            nowProvider: { currentNow }
+        )
+
+        // Add routines — persisted into <storagePath>/Routines/routines.md
+        _ = try #require(store.addRoutine(text: "晨间复盘 @09:00"))
+        _ = try #require(store.addRoutine(text: "喝水拉伸"))
+
+        let routineFile = notesDir.appendingPathComponent("Routines/routines.md")
+        #expect(FileManager.default.fileExists(atPath: routineFile.path))
+        let mdContent = try String(contentsOf: routineFile, encoding: .utf8)
+        #expect(mdContent.contains("- [ ] 晨间复盘 @09:00"))
+        #expect(mdContent.contains("- [ ] 喝水拉伸"))
+
+        // Manual apply inserts both, and calling again deduplicates (0 inserted)
+        #expect(store.applyRoutinesToToday() == 2)
+        #expect(store.applyRoutinesToToday() == 0)
+        #expect(store.document.inbox.filter { $0.kind == .todo }.map(\.text) == ["晨间复盘", "喝水拉伸"])
+        #expect(store.document.inbox.first?.reminderTime == ReminderTime(hour: 9, minute: 0))
+
+        // Roll over to next day -> automatically loads Routines/routines.md into Day 2's Tasks!
+        currentNow = day2
+        #expect(store.checkMidnightRollover() == true)
+        #expect(store.document.activeDateKey == "2026-12-16")
+
+        let day2Todos = store.document.inbox.filter { $0.kind == .todo }
+        #expect(day2Todos.map(\.text) == ["晨间复盘", "喝水拉伸"])
+        #expect(day2Todos[0].reminderTime == ReminderTime(hour: 9, minute: 0))
+        #expect(day2Todos[1].reminderTime == nil)
+
+        // Verify Day 2 markdown file contains the auto-inserted routine tasks
+        let day2MD = try String(contentsOf: notesDir.appendingPathComponent("2026-12-16.md"), encoding: .utf8)
+        #expect(day2MD.contains("- [ ] 晨间复盘 @09:00"))
+        #expect(day2MD.contains("- [ ] 喝水拉伸"))
+    }
 }

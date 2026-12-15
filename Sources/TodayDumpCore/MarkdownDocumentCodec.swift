@@ -374,3 +374,68 @@ public enum MarkdownDocumentCodec {
         text.replacingOccurrences(of: "\n", with: " ")
     }
 }
+
+public enum RoutineDocumentCodec {
+    public static func parse(_ markdown: String) -> [RoutineItem] {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        var lines = normalized.components(separatedBy: "\n")
+
+        // Skip optional YAML frontmatter
+        if lines.first == "---",
+           let endIdx = lines.dropFirst().firstIndex(of: "---") {
+            lines = Array(lines[(endIdx + 1)...])
+        }
+
+        var items: [RoutineItem] = []
+        let taskRegex = try? NSRegularExpression(pattern: "^[-*]\\s*\\[[ xX]\\]\\s*(.+)$")
+        let stampRegex = try? NSRegularExpression(pattern: "\\s+`\\d{2}:\\d{2}`$")
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+
+            var rawBody: String? = nil
+            if let taskRegex,
+               let match = taskRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+               let bodyRange = Range(match.range(at: 1), in: trimmed) {
+                rawBody = String(trimmed[bodyRange]).trimmingCharacters(in: .whitespaces)
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                rawBody = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            }
+
+            guard var body = rawBody, !body.isEmpty else { continue }
+
+            if let stampRegex,
+               let match = stampRegex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+               let fullRange = Range(match.range, in: body) {
+                body = String(body[..<fullRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+
+            let extracted = ReminderTime.extractAtToken(from: body)
+            guard !extracted.text.isEmpty else { continue }
+            items.append(RoutineItem(text: extracted.text, reminderTime: extracted.reminder))
+        }
+
+        return items
+    }
+
+    public static func render(_ items: [RoutineItem]) -> String {
+        var output: [String] = [
+            "---",
+            "type: today-dump-routines",
+            "---",
+            "",
+            "# Daily Routines",
+            ""
+        ]
+
+        for item in items {
+            let cleanText = item.text.replacingOccurrences(of: "\n", with: " ")
+            let reminderSuffix = item.reminderTime.map { " @\($0.formatted)" } ?? ""
+            output.append("- [ ] \(cleanText)\(reminderSuffix)")
+        }
+        output.append("")
+
+        return output.joined(separator: "\n")
+    }
+}
