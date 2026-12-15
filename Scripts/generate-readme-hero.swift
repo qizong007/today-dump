@@ -180,17 +180,19 @@ func renderHero(copy: HeroCopy, outputPath: String) throws {
         c.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
     }
 
+    // Official Obsidian logomark (obsidian.md/brand, unmodified) — see Resources/Brand/.
+    let obsidianLogo: CGImage? = NSImage(contentsOfFile: "Resources/Brand/obsidian-logo-128.png")?
+        .cgImage(forProposedRect: nil, context: nil, hints: nil)
+
     func drawObsidianGem(_ c: CGContext, x: CGFloat, y: CGFloat, size: CGFloat) {
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: x + size * 0.56, y: y))
-        p.addLine(to: CGPoint(x: x + size * 0.94, y: y + size * 0.34))
-        p.addLine(to: CGPoint(x: x + size * 0.72, y: y + size))
-        p.addLine(to: CGPoint(x: x + size * 0.14, y: y + size * 0.80))
-        p.addLine(to: CGPoint(x: x + size * 0.06, y: y + size * 0.30))
-        p.closeSubpath()
-        c.setFillColor(CGColor(red: 0.62, green: 0.44, blue: 0.98, alpha: 1.0))
-        c.addPath(p)
-        c.fillPath()
+        guard let logo = obsidianLogo else { fatalError("Missing Resources/Brand/obsidian-logo-128.png") }
+        // Called inside the top-down (flipped) vector space: flip locally so the mark stays upright.
+        c.saveGState()
+        c.interpolationQuality = .high
+        c.translateBy(x: x, y: y + size)
+        c.scaleBy(x: 1, y: -1)
+        c.draw(logo, in: CGRect(x: 0, y: 0, width: size, height: size))
+        c.restoreGState()
     }
 
     let goldCG = CGColor(red: 0.96, green: 0.76, blue: 0.42, alpha: 1.0)
