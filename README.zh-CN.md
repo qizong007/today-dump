@@ -1,49 +1,133 @@
-<h1 align="center">Today Dump</h1>
+<div align="center">
+  <br />
+  <img src="Resources/AppIcon-1024.png" width="104" height="104" alt="Today Dump 图标" />
+  <h1>Today Dump</h1>
+  <p>
+    <strong>把今天的 Big 3、待办与闪念，收进 Mac 顶部的一块黑曜石画布。</strong><br />
+    原生 macOS 顶栏每日 Inbox，底层只保留一份纯 Markdown。
+  </p>
 
-<p align="center">
-  极简原生 macOS 顶栏每日 Inbox：<strong>Big 3 · Todo · Quick Note</strong>，纯 Markdown 存储。
-</p>
+  <p>
+    <a href="https://github.com/qizong007/today-dump/releases/latest">
+      <img src="https://img.shields.io/badge/下载-v0.1.0%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="下载 v0.1.0 DMG" />
+    </a>
+  </p>
 
-<p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong>
-</p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14%2B-111319?style=flat-square" alt="macOS 14+" />
+    <img src="https://img.shields.io/badge/架构-Apple%20Silicon-111319?style=flat-square" alt="Apple Silicon" />
+    <img src="https://img.shields.io/badge/Swift-6.0-111319?style=flat-square" alt="Swift 6" />
+    <img src="https://img.shields.io/badge/存储-纯%20Markdown-111319?style=flat-square" alt="纯 Markdown" />
+    <img src="https://img.shields.io/badge/License-MIT-111319?style=flat-square" alt="MIT License" />
+  </p>
 
+  <p>
+    <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
+  </p>
+
+  <br />
+  <img src="docs/hero-zh.png" width="100%" alt="Today Dump 产品界面预览" />
+</div>
+
+<br />
+
+## 平时隐身，需要时一秒到位
+
+大多数笔记与待办软件太重——只是想记下一句闪念或盯紧今天的重点，却要切窗口、选分类、翻目录。**Today Dump** 反其道而行：鼠标滑到屏幕顶部中央（或按 `⌥ Space`），黑曜石画布顺滑展开，写完即走，不打断心流。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>顶部黑曜石流态画布</h3>
+      <p>以非对称有机非线性弹簧从屏幕顶部边缘展开，支持多屏自动跟随指针；自由选择悬停、点击或仅菜单栏唤出。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Big 3 与暖金专注</h3>
+      <p>1–3 项动态重点，无空槽焦虑，支持 120Hz 原生拖拽改序；可将当前最想攻克的 1 件事点亮为<strong>暖金专注</strong>，收起态顶栏常驻显示任务标题。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>三色呼吸信号灯</h3>
+      <p>菜单栏与顶栏 <code>• • •</code> 实时映射 Big 3 状态——翠绿已完成、暖金专注中、静谧灰待办，常驻待机接近 0% CPU 占用。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>纯 Markdown · 无缝协作 Obsidian</h3>
+      <p>按日保存为 <code>YYYY-MM-DD.md</code> 唯一源文件，外部修改双向实时同步；自动向上识别 <code>.obsidian</code> Vault，写回时无损保留自定义 frontmatter 与其它章节。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>零摩擦底部输入</h3>
+      <p>输入框常驻底部，新条目自然追加到末尾。「全部」下默认记 Todo、按 <code>Tab</code> 切 Note；「待办 / 闪念」下自动锁定对应类型。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>历史归档、时区与防误触</h3>
+      <p>点进任意过往日期查看详情并单条同步回今日；支持独立时区选择、午夜切日、行内双击失焦自动保存、防双击误删二次确认，以及简中 / 繁中 / English。</p>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+## 只保留一份干净的 Markdown
+
+每天对应一份纯文本 `YYYY-MM-DD.md`（默认位于 `~/Documents/TodayDump/`，也可直接指向 Obsidian Vault 内的任意目录并一键迁移历史笔记）：
+
+```markdown
+---
+date: 2026-12-15
+type: today-dump
 ---
 
-## 核心特性
+# Today Dump · 2026-12-15
 
-- **顶栏零摩擦展开**：轻触屏幕顶部中央或按 `⌥ Space` 丝滑展开。「全部」下默认 Todo、按 `Tab` 切 Note；「待办 / 闪念」下自动锁定对应类型。
-- **Big 3 + 暖金专注**：1–3 项动态重点，120Hz 原生拖拽改序；点亮当前专注的 1 件事，收起态顶栏即时显示任务标题。
-- **三色信号灯**：菜单栏与顶栏 `• • •` 实时映射 Big 3 状态（翠绿已完成 / 暖金专注中 / 静谧灰待办）。
-- **纯 Markdown 唯一数据源**：按日保存 `YYYY-MM-DD.md`，外部编辑双向同步，支持迁移目录与自动识别 `.obsidian` Vault，无损保留自定义 frontmatter 与其它章节。
-- **历史归档 & 时区自由**：查看过往日期并单条同步回今日，支持独立时区、午夜切日与晨间轻提示。
-- **多语言**：内置简体中文、繁體中文与 English。
+## Big 3
+- [ ] 发布 Today Dump v0.1.0
+- [x] 打磨展开非线性弹簧动效
+
+## Tasks
+- [ ] 录制 30 秒产品演示 `10:15`
+
+## Notes
+- `10:22` 好工具平时隐身，需要时一秒到位。
+```
+
+<br />
 
 ## 下载安装
 
-前往 [Releases](https://github.com/qizong007/today-dump/releases) 下载最新 `.dmg`，将 **Today Dump.app** 拖入 **Applications** 即可（macOS 14+ · Apple Silicon）。
+1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.0-macOS-arm64.dmg`**。
+2. 打开 `.dmg`，将 **Today Dump.app** 拖入 **Applications**。
+3. 打开即可使用（首次运行若遇 macOS 未签名提示，右键选择「打开」或在「隐私与安全性」中放行）。
+
+<br />
 
 ## 快捷键
 
 | 快捷键 | 功能 |
 | :--- | :--- |
-| `⌥ Space` | 展开 / 收起（可自定义） |
-| `Tab` / `⌘ T` | 切换 Todo / Note（「全部」下） |
-| `↵` | 写入条目 |
-| `⌘ 1` / `⌘ 2` / `⌘ 3` | 快速勾选 Big 3 第 1–3 项 |
-| `⌘ ,` | 打开设置 |
-| `Esc` / `⌘ W` | 取消编辑或删除 / 收起面板 |
+| `⌥ Space` | 展开 / 收起面板（可在设置中更改） |
+| `Tab` / `⌘ T` | 切换 Todo / Note（「全部」分类下） |
+| `↵` | 写入条目并追加至末尾 |
+| `⌘ 1` `⌘ 2` `⌘ 3` | 快速勾选 Big 3 第 1–3 项 |
+| `⌘ ,` | 打开偏好设置 |
+| `Esc` / `⌘ W` | 取消删除或编辑 → 返回 → 收起面板 |
 | `⌘ Q` | 退出 Today Dump |
+
+<br />
 
 ## 从源码构建
 
-需要 macOS 14+ 与 Swift 6：
+需要 **macOS 14+** 与 **Swift 6**：
 
 ```bash
 swift test
 ./Scripts/package-app.sh --install
 ./Scripts/build-dmg.sh
 ```
+
+<br />
 
 ## License
 

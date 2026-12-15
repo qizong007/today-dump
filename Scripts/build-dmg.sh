@@ -79,14 +79,14 @@ tell application "Finder"
     try
       set sidebar width of container window to 0
     end try
-    set the bounds of container window to {240, 160, 900, 560}
+    set the bounds of container window to {240, 160, 900, 588}
     set viewOptions to the icon view options of container window
     set arrangement of viewOptions to not arranged
     set icon size of viewOptions to 104
     set text size of viewOptions to 12
     set background picture of viewOptions to (POSIX file "${MOUNT_DIR}/.background/background.png" as alias)
-    set position of item "${APP_NAME}.app" of container window to {185, 204}
-    set position of item "Applications" of container window to {475, 204}
+    set position of item "${APP_NAME}.app" of container window to {185, 198}
+    set position of item "Applications" of container window to {475, 198}
     close
     open
     update without registering applications

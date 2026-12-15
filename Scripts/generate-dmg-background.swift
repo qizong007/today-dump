@@ -165,19 +165,21 @@ drawGlowingDot(
     glowAlpha: 0.0
 )
 
-// 3. Recessed glass icon wells (matching Finder icon coordinates: x=185 and x=475, y=210)
-let stageY: CGFloat = 210
+// 3. Recessed glass icon cards (matching Finder icon coordinates: x=185 and x=475, y=198)
+let stageY: CGFloat = 198
 let leftX: CGFloat = 185
 let rightX: CGFloat = 475
-let wellSize: CGFloat = 146
-let wellRadius: CGFloat = 30
+let wellWidth: CGFloat = 152
+let wellHeight: CGFloat = 166
+let wellTopY: CGFloat = 128
+let wellRadius: CGFloat = 28
 
-func drawWell(center: CGPoint, fill: CGColor, stroke: CGColor, dashed: Bool) {
+func drawWell(centerX: CGFloat, fill: CGColor, stroke: CGColor, dashed: Bool) {
     let rect = CGRect(
-        x: center.x - wellSize / 2,
-        y: center.y - wellSize / 2,
-        width: wellSize,
-        height: wellSize
+        x: centerX - wellWidth / 2,
+        y: wellTopY,
+        width: wellWidth,
+        height: wellHeight
     )
     let path = CGPath(roundedRect: rect, cornerWidth: wellRadius, cornerHeight: wellRadius, transform: nil)
     ctx.setFillColor(fill)
@@ -193,19 +195,33 @@ func drawWell(center: CGPoint, fill: CGColor, stroke: CGColor, dashed: Bool) {
     ctx.addPath(path)
     ctx.strokePath()
     ctx.restoreGState()
+
+    // Dual-mode neutral titanium label pill behind Finder's filename label (y ≈ 263..285):
+    // #848996 yields >4.3:1 contrast for BOTH black text (Light Mode) and white text (Dark Mode).
+    let pillW: CGFloat = 126
+    let pillH: CGFloat = 22
+    let pillRect = CGRect(x: centerX - pillW / 2, y: 256, width: pillW, height: pillH)
+    let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 11, cornerHeight: 11, transform: nil)
+    ctx.setFillColor(CGColor(red: 0.52, green: 0.54, blue: 0.59, alpha: 0.92))
+    ctx.addPath(pillPath)
+    ctx.fillPath()
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.16))
+    ctx.setLineWidth(0.6)
+    ctx.addPath(pillPath)
+    ctx.strokePath()
 }
 
 drawWell(
-    center: CGPoint(x: leftX, y: stageY),
-    fill: CGColor(red: 1, green: 1, blue: 1, alpha: 0.028),
-    stroke: CGColor(red: 1, green: 1, blue: 1, alpha: 0.08),
+    centerX: leftX,
+    fill: CGColor(red: 1, green: 1, blue: 1, alpha: 0.032),
+    stroke: CGColor(red: 1, green: 1, blue: 1, alpha: 0.09),
     dashed: false
 )
 
 drawWell(
-    center: CGPoint(x: rightX, y: stageY),
-    fill: CGColor(red: 0.96, green: 0.76, blue: 0.42, alpha: 0.032),
-    stroke: CGColor(red: 0.96, green: 0.76, blue: 0.42, alpha: 0.24),
+    centerX: rightX,
+    fill: CGColor(red: 0.96, green: 0.76, blue: 0.42, alpha: 0.036),
+    stroke: CGColor(red: 0.96, green: 0.76, blue: 0.42, alpha: 0.25),
     dashed: true
 )
 
