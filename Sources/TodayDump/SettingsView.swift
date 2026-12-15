@@ -88,6 +88,18 @@ struct SettingsView: View {
                     onLanguageChanged()
                 }
 
+                Picker(
+                    t.timeZoneLabel,
+                    selection: Binding(
+                        get: { store.settings.timeZoneIdentifier ?? "" },
+                        set: { store.settings.timeZoneIdentifier = $0.isEmpty ? nil : $0 }
+                    )
+                ) {
+                    ForEach(TimeZonePreset.allCases) { preset in
+                        Text(t.timeZonePresetTitle(preset)).tag(preset.rawValue)
+                    }
+                }
+
                 Toggle(t.launchAtLoginLabel, isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
                         if !LaunchAtLogin.setEnabled(enabled) {
@@ -97,7 +109,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 430, height: 312)
+        .frame(width: 430, height: 346)
     }
 
     private var displayPath: String {

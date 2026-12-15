@@ -26,6 +26,9 @@ struct InboxDrawerView: View {
 
     @State private var hoveringInboxID: UUID? = nil
     @State private var hoveringBig3ID: UUID? = nil
+    @State private var hoveringArchiveItemID: UUID? = nil
+    @State private var hoveringArchiveDayKey: String? = nil
+    @State private var syncedArchiveItemIDs: Set<UUID> = []
 
     enum FocusTarget: Hashable {
         case capture
@@ -101,6 +104,7 @@ struct InboxDrawerView: View {
                 editingBig3ID = nil
                 isAddingBig3Inline = false
                 draggingBig3ID = nil
+                syncedArchiveItemIDs.removeAll()
                 uiState.isDraggingItem = false
                 uiState.isEditingInline = false
             }
@@ -264,20 +268,34 @@ struct InboxDrawerView: View {
     // MARK: - Top Bezel Header (Camera-Safe: Left Date + Right Pin & Settings only)
 
     private var bezelHeader: some View {
-        HStack(spacing: 8) {
+        let inDetail = uiState.showArchiveView && uiState.selectedArchiveDateKey != nil
+
+        return HStack(spacing: 8) {
             Button {
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
-                    uiState.showArchiveView.toggle()
+                    if inDetail {
+                        uiState.selectedArchiveDateKey = nil
+                    } else {
+                        uiState.showArchiveView.toggle()
+                        if !uiState.showArchiveView {
+                            uiState.selectedArchiveDateKey = nil
+                            syncedArchiveItemIDs.removeAll()
+                        }
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: uiState.showArchiveView ? "chevron.left" : "calendar")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(uiState.showArchiveView ? accentGold : Color.white.opacity(0.45))
-                    Text(uiState.showArchiveView ? t.backToToday : t.headerDate(for: Date()))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
+                    Text(
+                        inDetail
+                            ? t.archiveListTitle
+                            : (uiState.showArchiveView ? t.backToToday : t.headerDate(for: Date(), timeZone: store.activeTimeZone))
+                    )
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .lineLimit(1)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -287,7 +305,7 @@ struct InboxDrawerView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(uiState.showArchiveView ? t.backToToday : t.openArchiveHelp)
+            .help(inDetail ? t.archiveListTitle : (uiState.showArchiveView ? t.backToToday : t.openArchiveHelp))
 
             Spacer()
 
@@ -899,7 +917,7 @@ struct InboxDrawerView: View {
                     .help(t.deleteHelp)
                 }
             } else {
-                Text(DateKeyFormatter.timeString(for: item.createdAt))
+                Text(DateKeyFormatter.timeString(for: item.createdAt, timeZone: store.activeTimeZone))
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(Color.white.opacity(0.26))
@@ -918,9 +936,21 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - Inline Archive View
+    // MARK: - Inline 2-Level Archive View (Past Days List -> Day Detail + Cherry-Pick Sync to Today)
 
+    @ViewBuilder
     private var archiveView: some View {
+        if let selectedKey = uiState.selectedArchiveDateKey,
+           let archive = store.document.archives.first(where: { $0.dateKey == selectedKey }) {
+            archiveDetailView(archive)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+        } else {
+            archiveListView
+                .transition(.opacity.combined(with: .move(edge: .leading)))
+        }
+    }
+
+    private var archiveListView: some View {
         VStack(alignment: .leading, spacing: 10) {
             if store.document.archives.isEmpty {
                 VStack(spacing: 6) {
@@ -940,62 +970,296 @@ struct InboxDrawerView: View {
                 .padding(.horizontal, 24)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 6) {
                         ForEach(store.document.archives) { archive in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(archive.dateKey)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(accentGold.opacity(0.85))
-                                    Spacer()
-                                    Text("BIG 3 · \(archive.completedBig3Count)/\(archive.big3.count)")
-                                        .font(.system(size: 10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Color.white.opacity(0.36))
-                                }
+                            let isHovered = hoveringArchiveDayKey == archive.dateKey
+                            let totalItems = archive.big3.count + archive.inbox.count
 
-                                ForEach(archive.big3) { item in
-                                    HStack(spacing: 6) {
-                                        Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                            Button {
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                                    uiState.selectedArchiveDateKey = archive.dateKey
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 8) {
+                                        Text(archive.dateKey)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(accentGold.opacity(0.92))
+
+                                        if !archive.big3.isEmpty {
+                                            Text("BIG 3 · \(archive.completedBig3Count)/\(archive.big3.count)")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .monospacedDigit()
+                                                .foregroundStyle(Color.white.opacity(0.42))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(Color.white.opacity(0.06)))
+                                        }
+
+                                        Spacer()
+
+                                        Text(t.itemCount(totalItems))
                                             .font(.system(size: 10.5))
-                                            .foregroundStyle(item.isDone ? doneGreen : Color.white.opacity(0.32))
-                                        Text(item.text)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Color.white.opacity(item.isDone ? 0.52 : 0.85))
-                                            .lineLimit(2)
-                                    }
-                                }
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.white.opacity(0.32))
 
-                                ForEach(archive.inbox) { item in
-                                    HStack(alignment: .top, spacing: 6) {
-                                        Text(item.kind == .todo ? (item.isDone ? "☑" : "☐") : "·")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(Color.white.opacity(0.36))
-                                        Text(item.text)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(Color.white.opacity(isHovered ? 0.65 : 0.28))
+                                    }
+
+                                    if let preview = archive.big3.first?.text ?? archive.inbox.first?.text {
+                                        Text(preview)
                                             .font(.system(size: 11.5))
-                                            .foregroundStyle(Color.white.opacity(0.64))
-                                            .lineLimit(3)
+                                            .foregroundStyle(Color.white.opacity(0.54))
+                                            .lineLimit(1)
                                     }
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.white.opacity(isHovered ? 0.08 : 0.04))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.06), lineWidth: 0.5)
+                                        )
+                                )
+                                .contentShape(Rectangle())
                             }
-                            .padding(11)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.white.opacity(0.04))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
-                                    )
-                            )
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                hoveringArchiveDayKey = hovering ? archive.dateKey : (hoveringArchiveDayKey == archive.dateKey ? nil : hoveringArchiveDayKey)
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
-                .frame(maxHeight: 330)
+                .frame(maxHeight: 340)
             }
+        }
+    }
+
+    private func archiveDetailView(_ archive: DayArchive) -> some View {
+        let tasks = archive.inbox.filter { $0.kind == .todo }
+        let notes = archive.inbox.filter { $0.kind == .note }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Day header
+            HStack(spacing: 8) {
+                Text(archive.dateKey)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(accentGold)
+
+                if !archive.big3.isEmpty {
+                    Text("BIG 3 · \(archive.completedBig3Count)/\(archive.big3.count)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.38))
+                }
+
+                Spacer()
+
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([archive.fileURL])
+                } label: {
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.42))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(t.revealInFinderHelp)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !archive.big3.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("BIG 3")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(1.0)
+                                .foregroundStyle(accentGold.opacity(0.8))
+
+                            ForEach(archive.big3) { item in
+                                archiveBig3Row(item)
+                            }
+                        }
+                    }
+
+                    if !tasks.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.sectionTasks)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.42))
+
+                            ForEach(tasks) { item in
+                                archiveInboxRow(item)
+                            }
+                        }
+                    }
+
+                    if !notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.sectionNotes)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.42))
+
+                            ForEach(notes) { item in
+                                archiveInboxRow(item)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+            .frame(maxHeight: 310)
+        }
+    }
+
+    private func archiveBig3Row(_ item: Big3Item) -> some View {
+        let isHovered = hoveringArchiveItemID == item.id
+        let isSynced = syncedArchiveItemIDs.contains(item.id)
+
+        return HStack(spacing: 8) {
+            Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 12))
+                .foregroundStyle(item.isDone ? doneGreen : accentGold.opacity(0.6))
+
+            Text(item.text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.white.opacity(item.isDone ? 0.5 : 0.9))
+                .strikethrough(item.isDone, color: Color.white.opacity(0.3))
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isSynced {
+                Text(t.syncedBadge)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(doneGreen)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(doneGreen.opacity(0.14)))
+            } else if isHovered {
+                HStack(spacing: 4) {
+                    if store.canAddBig3 {
+                        Button(t.syncToBig3) {
+                            if store.syncArchivedBig3ToToday(item, preferBig3: true) {
+                                syncedArchiveItemIDs.insert(item.id)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accentGold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
+                    }
+
+                    Button(t.syncToToday) {
+                        if store.syncArchivedBig3ToToday(item, preferBig3: false) {
+                            syncedArchiveItemIDs.insert(item.id)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.10)))
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.075 : 0.04))
+        )
+        .onHover { hovering in
+            hoveringArchiveItemID = hovering ? item.id : (hoveringArchiveItemID == item.id ? nil : hoveringArchiveItemID)
+        }
+    }
+
+    private func archiveInboxRow(_ item: InboxItem) -> some View {
+        let isHovered = hoveringArchiveItemID == item.id
+        let isSynced = syncedArchiveItemIDs.contains(item.id)
+
+        return HStack(alignment: .top, spacing: 8) {
+            if item.kind == .todo {
+                Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(item.isDone ? doneGreen : Color.white.opacity(0.38))
+                    .padding(.top, 2)
+            } else {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 2.5, height: 12)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 3)
+            }
+
+            Text(item.text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.white.opacity(item.isDone ? 0.45 : 0.84))
+                .strikethrough(item.isDone, color: Color.white.opacity(0.26))
+                .lineSpacing(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isSynced {
+                Text(t.syncedBadge)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(doneGreen)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(doneGreen.opacity(0.14)))
+            } else if isHovered {
+                HStack(spacing: 4) {
+                    Button(t.syncToToday) {
+                        if store.syncArchivedInboxItemToToday(item, toBig3: false) {
+                            syncedArchiveItemIDs.insert(item.id)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.11)))
+
+                    if store.canAddBig3 {
+                        Button(t.syncToBig3) {
+                            if store.syncArchivedInboxItemToToday(item, toBig3: true) {
+                                syncedArchiveItemIDs.insert(item.id)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accentGold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.065 : 0.0))
+        )
+        .onHover { hovering in
+            hoveringArchiveItemID = hovering ? item.id : (hoveringArchiveItemID == item.id ? nil : hoveringArchiveItemID)
         }
     }
 

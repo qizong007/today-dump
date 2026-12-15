@@ -159,10 +159,31 @@ public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable 
     }
 }
 
+public enum TimeZonePreset: String, CaseIterable, Identifiable, Sendable {
+    case system = ""
+    case shanghai = "Asia/Shanghai"
+    case tokyo = "Asia/Tokyo"
+    case singapore = "Asia/Singapore"
+    case newYork = "America/New_York"
+    case losAngeles = "America/Los_Angeles"
+    case london = "Europe/London"
+    case berlin = "Europe/Berlin"
+    case sydney = "Australia/Sydney"
+    case utc = "UTC"
+
+    public var id: String { rawValue }
+
+    public var identifier: String? {
+        rawValue.isEmpty ? nil : rawValue
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var triggerMode: TriggerMode
     public var hotKeyPreset: HotKeyPreset
     public var language: AppLanguage
+    /// Optional IANA time zone identifier (e.g. "Asia/Shanghai"); nil follows macOS system time zone.
+    public var timeZoneIdentifier: String?
     public var hoverDwellMilliseconds: Int
     public var midnightResetEnabled: Bool
     public var showAmbientDots: Bool
@@ -171,6 +192,19 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var storagePath: String
     /// Prevents repeating the morning whisper after the user handles it for a given date.
     public var handledCarryoverDateKey: String?
+
+    public var resolvedTimeZone: TimeZone {
+        if let id = timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
+            return tz
+        }
+        return .current
+    }
+
+    public var resolvedCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = resolvedTimeZone
+        return cal
+    }
 
     public static func defaultDocumentsFolderPath() -> String {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -182,6 +216,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         triggerMode: TriggerMode = .hoverAndShortcut,
         hotKeyPreset: HotKeyPreset = .optionSpace,
         language: AppLanguage = .system,
+        timeZoneIdentifier: String? = nil,
         hoverDwellMilliseconds: Int = 55,
         midnightResetEnabled: Bool = true,
         showAmbientDots: Bool = true,
@@ -192,6 +227,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.triggerMode = triggerMode
         self.hotKeyPreset = hotKeyPreset
         self.language = language
+        self.timeZoneIdentifier = timeZoneIdentifier
         self.hoverDwellMilliseconds = hoverDwellMilliseconds
         self.midnightResetEnabled = midnightResetEnabled
         self.showAmbientDots = showAmbientDots
@@ -201,7 +237,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case triggerMode, hotKeyPreset, language, hoverDwellMilliseconds
+        case triggerMode, hotKeyPreset, language, timeZoneIdentifier, hoverDwellMilliseconds
         case midnightResetEnabled, showAmbientDots, playSubtleSound
         case storagePath, handledCarryoverDateKey
     }
@@ -211,6 +247,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         triggerMode = try c.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? .hoverAndShortcut
         hotKeyPreset = try c.decodeIfPresent(HotKeyPreset.self, forKey: .hotKeyPreset) ?? .optionSpace
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        timeZoneIdentifier = try c.decodeIfPresent(String.self, forKey: .timeZoneIdentifier)
         hoverDwellMilliseconds = try c.decodeIfPresent(Int.self, forKey: .hoverDwellMilliseconds) ?? 55
         midnightResetEnabled = try c.decodeIfPresent(Bool.self, forKey: .midnightResetEnabled) ?? true
         showAmbientDots = try c.decodeIfPresent(Bool.self, forKey: .showAmbientDots) ?? true
@@ -279,9 +316,10 @@ public enum DateKeyFormatter {
         return formatter.string(from: date)
     }
 
-    public static func timeString(for date: Date) -> String {
+    public static func timeString(for date: Date, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }

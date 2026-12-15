@@ -17,6 +17,7 @@ final class DrawerUIState {
     var isPinned: Bool = false
     var isHoveringTrigger: Bool = false
     var showArchiveView: Bool = false
+    var selectedArchiveDateKey: String? = nil
     var hasActiveDraftText: Bool = false
     var isDraggingItem: Bool = false
     var isEditingInline: Bool = false
@@ -200,6 +201,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.90, blendDuration: 0.06)) {
             uiState.isExpanded = false
             uiState.showArchiveView = false
+            uiState.selectedArchiveDateKey = nil
         }
 
         panel.allowsKeyActivation = false
@@ -261,6 +263,12 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             guard let self, self.uiState.isExpanded else { return false }
             if self.uiState.isEditingInline {
                 self.uiState.cancelInlineEditTrigger += 1
+                return true
+            }
+            if self.uiState.selectedArchiveDateKey != nil {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    self.uiState.selectedArchiveDateKey = nil
+                }
                 return true
             }
             if self.uiState.showArchiveView {

@@ -89,8 +89,9 @@ public struct L10n: Sendable {
     }
 
     // MARK: - Date Header
-    public func headerDate(for date: Date) -> String {
+    public func headerDate(for date: Date, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
+        formatter.timeZone = timeZone
         switch lang {
         case .zhHans:
             formatter.locale = Locale(identifier: "zh_Hans_CN")
@@ -103,6 +104,24 @@ public struct L10n: Sendable {
             formatter.dateFormat = "EEE · MMM d"
         }
         return formatter.string(from: date)
+    }
+
+    // MARK: - Time Zone Labels
+    public var timeZoneLabel: String { pick("时区", "時區", "Time Zone") }
+
+    public func timeZonePresetTitle(_ preset: TimeZonePreset) -> String {
+        switch preset {
+        case .system: return pick("跟随系统", "跟隨系統", "System")
+        case .shanghai: return pick("中国标准时间 (UTC+8)", "中國標準時間 (UTC+8)", "China Standard (UTC+8)")
+        case .tokyo: return pick("东京 (UTC+9)", "東京 (UTC+9)", "Tokyo (UTC+9)")
+        case .singapore: return pick("新加坡 (UTC+8)", "新加坡 (UTC+8)", "Singapore (UTC+8)")
+        case .newYork: return pick("美东 · 纽约 (EST/EDT)", "美東 · 紐約 (EST/EDT)", "US Eastern · New York")
+        case .losAngeles: return pick("美西 · 洛杉矶 (PST/PDT)", "美西 · 洛杉磯 (PST/PDT)", "US Pacific · Los Angeles")
+        case .london: return pick("伦敦 (GMT/BST)", "倫敦 (GMT/BST)", "London (GMT/BST)")
+        case .berlin: return pick("柏林 (CET/CEST)", "柏林 (CET/CEST)", "Berlin (CET/CEST)")
+        case .sydney: return pick("悉尼 (AEST/AEDT)", "雪梨 (AEST/AEDT)", "Sydney (AEST/AEDT)")
+        case .utc: return "UTC"
+        }
     }
 
     // MARK: - Drawer Header & Tooltips
@@ -159,11 +178,19 @@ public struct L10n: Sendable {
     public var copyHelp: String { pick("复制", "複製", "Copy") }
     public var deleteHelp: String { pick("删除", "刪除", "Delete") }
 
-    // MARK: - Archive
+    // MARK: - Archive & History Detail
+    public var archiveListTitle: String { pick("历史归档", "歷史歸檔", "Past Days") }
     public var noArchiveTitle: String { pick("尚无历史归档", "尚無歷史歸檔", "No past days yet") }
     public var noArchiveDetail: String {
         pick("按日保存的 YYYY-MM-DD.md 会自动汇总在这里。", "按日儲存的 YYYY-MM-DD.md 會自動彙總在這裡。", "Daily YYYY-MM-DD.md files will appear here automatically.")
     }
+    public var sectionTasks: String { pick("待办", "待辦", "Tasks") }
+    public var sectionNotes: String { pick("闪念", "閃念", "Notes") }
+    public var syncToToday: String { pick("→ 今日", "→ 今日", "→ Today") }
+    public var syncToBig3: String { pick("↑ Big 3", "↑ Big 3", "↑ Big 3") }
+    public var syncedBadge: String { pick("已同步", "已同步", "Synced") }
+    public var msgSyncedToTodayInbox: String { pick("已同步到今日 Inbox", "已同步到今日 Inbox", "Synced to today's Inbox") }
+    public var msgSyncedToTodayBig3: String { pick("已同步到今日 Big 3", "已同步到今日 Big 3", "Synced to today's Big 3") }
 
     // MARK: - Footer & Sync Status
     public var externalSynced: String { pick("已同步外部改动", "已同步外部更動", "Synced external edit") }

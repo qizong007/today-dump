@@ -40,7 +40,8 @@ public enum MarkdownDocumentCodec {
     public static func parse(
         _ markdown: String,
         fallbackDateKey: String,
-        referenceDate: Date = Date()
+        referenceDate: Date = Date(),
+        timeZone: TimeZone = .current
     ) -> ParsedMarkdownDay {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
         var allLines = normalized.components(separatedBy: "\n")
@@ -92,7 +93,7 @@ public enum MarkdownDocumentCodec {
                 }
 
             case .big3:
-                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey, timeZone: timeZone) {
                     if big3Items.count < 3 {
                         big3Items.append(
                             Big3Item(
@@ -110,7 +111,7 @@ public enum MarkdownDocumentCodec {
                 }
 
             case .tasks:
-                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                if let parsed = parseTaskBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey, timeZone: timeZone) {
                     taskItems.append(
                         InboxItem(
                             kind: .todo,
@@ -131,7 +132,7 @@ public enum MarkdownDocumentCodec {
                     if !noteItems.isEmpty {
                         noteItems[noteItems.count - 1].text += "\n" + continuation
                     }
-                } else if let parsed = parseNoteBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey) {
+                } else if let parsed = parseNoteBullet(trimmed, fallbackDate: referenceDate, dateKey: detectedDateKey, timeZone: timeZone) {
                     if !isPlaceholderLine(parsed.text) {
                         noteItems.append(
                             InboxItem(
@@ -168,7 +169,7 @@ public enum MarkdownDocumentCodec {
         )
     }
 
-    public static func render(_ day: ParsedMarkdownDay) -> String {
+    public static func render(_ day: ParsedMarkdownDay, timeZone: TimeZone = .current) -> String {
         let activeBig3 = day.big3Items
         let tasks = day.inbox.filter { $0.kind == .todo }
         let notes = day.inbox.filter { $0.kind == .note }
@@ -200,14 +201,14 @@ public enum MarkdownDocumentCodec {
         output.append("## Tasks")
         for item in tasks {
             let mark = item.isDone ? "x" : " "
-            let stamp = DateKeyFormatter.timeString(for: item.createdAt)
+            let stamp = DateKeyFormatter.timeString(for: item.createdAt, timeZone: timeZone)
             output.append("- [\(mark)] \(singleLine(item.text)) `\(stamp)`")
         }
         output.append("")
 
         output.append("## Notes")
         for item in notes {
-            let stamp = DateKeyFormatter.timeString(for: item.createdAt)
+            let stamp = DateKeyFormatter.timeString(for: item.createdAt, timeZone: timeZone)
             let noteLines = item.text.components(separatedBy: .newlines)
             if let first = noteLines.first {
                 output.append("- `\(stamp)` \(first)")
@@ -262,7 +263,12 @@ public enum MarkdownDocumentCodec {
         let timestamp: Date
     }
 
-    private static func parseTaskBullet(_ trimmed: String, fallbackDate: Date, dateKey: String) -> ParsedTask? {
+    private static func parseTaskBullet(
+        _ trimmed: String,
+        fallbackDate: Date,
+        dateKey: String,
+        timeZone: TimeZone
+    ) -> ParsedTask? {
         let pattern = "^[-*]\\s*\\[([ xX])\\]\\s*(.+)$"
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
@@ -273,7 +279,7 @@ public enum MarkdownDocumentCodec {
 
         let isDone = trimmed[markRange].lowercased() == "x"
         let rawBody = String(trimmed[bodyRange]).trimmingCharacters(in: .whitespaces)
-        let (cleanBody, date) = stripTrailingTimestamp(rawBody, fallbackDate: fallbackDate, dateKey: dateKey)
+        let (cleanBody, date) = stripTrailingTimestamp(rawBody, fallbackDate: fallbackDate, dateKey: dateKey, timeZone: timeZone)
         guard !cleanBody.isEmpty else { return nil }
         return ParsedTask(text: cleanBody, isDone: isDone, timestamp: date)
     }
@@ -289,7 +295,12 @@ public enum MarkdownDocumentCodec {
         let timestamp: Date
     }
 
-    private static func parseNoteBullet(_ trimmed: String, fallbackDate: Date, dateKey: String) -> ParsedNote? {
+    private static func parseNoteBullet(
+        _ trimmed: String,
+        fallbackDate: Date,
+        dateKey: String,
+        timeZone: TimeZone
+    ) -> ParsedNote? {
         guard let bulletBody = parsePlainBullet(trimmed) else { return nil }
         let pattern = "^`(\\d{2}:\\d{2})`\\s*(.*)$"
         if let regex = try? NSRegularExpression(pattern: pattern),
@@ -298,7 +309,7 @@ public enum MarkdownDocumentCodec {
            let textRange = Range(match.range(at: 2), in: bulletBody) {
             let hhmm = String(bulletBody[timeRange])
             let body = String(bulletBody[textRange]).trimmingCharacters(in: .whitespaces)
-            let ts = combineDate(dateKey: dateKey, hhmm: hhmm) ?? fallbackDate
+            let ts = combineDate(dateKey: dateKey, hhmm: hhmm, timeZone: timeZone) ?? fallbackDate
             return ParsedNote(text: body, timestamp: ts)
         }
         return ParsedNote(text: bulletBody, timestamp: fallbackDate)
@@ -307,7 +318,8 @@ public enum MarkdownDocumentCodec {
     private static func stripTrailingTimestamp(
         _ body: String,
         fallbackDate: Date,
-        dateKey: String
+        dateKey: String,
+        timeZone: TimeZone
     ) -> (String, Date) {
         let pattern = "\\s+`(\\d{2}:\\d{2})`$"
         guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -318,13 +330,14 @@ public enum MarkdownDocumentCodec {
         }
         let hhmm = String(body[timeRange])
         let clean = String(body[..<fullRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-        let ts = combineDate(dateKey: dateKey, hhmm: hhmm) ?? fallbackDate
+        let ts = combineDate(dateKey: dateKey, hhmm: hhmm, timeZone: timeZone) ?? fallbackDate
         return (clean, ts)
     }
 
-    private static func combineDate(dateKey: String, hhmm: String) -> Date? {
+    private static func combineDate(dateKey: String, hhmm: String, timeZone: TimeZone) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter.date(from: "\(dateKey) \(hhmm)")
     }

@@ -25,7 +25,7 @@ public final class DumpStore {
         didSet {
             guard settings != oldValue else { return }
             persistSettings()
-            if settings.storagePath != oldValue.storagePath {
+            if settings.storagePath != oldValue.storagePath || settings.timeZoneIdentifier != oldValue.timeZoneIdentifier {
                 reconfigureStorageAndReload()
             } else if settings.midnightResetEnabled != oldValue.midnightResetEnabled {
                 refreshMorningCarryoverIfNeeded()
@@ -41,9 +41,22 @@ public final class DumpStore {
 
     public let settingsDirectoryURL: URL
     private let settingsFileURL: URL
-    private let calendar: Calendar
+    private let overrideCalendar: Calendar?
     private let nowProvider: () -> Date
     private let watcher = DirectoryChangeWatcher()
+
+    public var activeCalendar: Calendar {
+        if let id = settings.timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = tz
+            return cal
+        }
+        return overrideCalendar ?? settings.resolvedCalendar
+    }
+
+    public var activeTimeZone: TimeZone {
+        activeCalendar.timeZone
+    }
 
     private var lastSyncedMarkdown: String?
     private var messageTask: Task<Void, Never>?
@@ -58,18 +71,27 @@ public final class DumpStore {
     public init(
         settingsDirectoryURL: URL = DumpStore.defaultSettingsDirectoryURL(),
         initialSettings: AppSettings? = nil,
-        calendar: Calendar = .current,
+        calendar: Calendar? = nil,
         nowProvider: @escaping () -> Date = Date.init
     ) {
         self.settingsDirectoryURL = settingsDirectoryURL
         self.settingsFileURL = settingsDirectoryURL.appendingPathComponent("settings.json")
-        self.calendar = calendar
+        self.overrideCalendar = calendar
         self.nowProvider = nowProvider
 
         let resolvedSettings = initialSettings ?? Self.loadSettings(from: settingsFileURL) ?? AppSettings()
         self.settings = resolvedSettings
 
-        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: calendar)
+        let initialCal: Calendar = {
+            if let id = resolvedSettings.timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = tz
+                return cal
+            }
+            return calendar ?? resolvedSettings.resolvedCalendar
+        }()
+
+        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: initialCal)
         self.document = DumpDocument(activeDateKey: todayKey)
         self.syncStatus = .ready(Self.activeFileURL(for: resolvedSettings, dateKey: todayKey).lastPathComponent)
 
@@ -340,11 +362,83 @@ public final class DumpStore {
         return added
     }
 
+    // MARK: - Cherry-Pick Sync from Past Days to Today
+
+    /// Syncs a single item from a past day's Big 3 into today (to Big 3 if preferred & space permits, else today's Inbox).
+    @discardableResult
+    public func syncArchivedBig3ToToday(_ item: Big3Item, preferBig3: Bool = true) -> Bool {
+        checkMidnightRollover()
+        if preferBig3 && document.big3Items.count < 3 {
+            document.big3Items.append(
+                Big3Item(
+                    text: item.text,
+                    isDone: false,
+                    sourceKind: item.sourceKind,
+                    createdAt: nowProvider()
+                )
+            )
+            writeActiveMarkdown()
+            onBig3DidChange?()
+            showMessage(l10n.msgSyncedToTodayBig3)
+            return true
+        } else {
+            document.inbox.insert(
+                InboxItem(
+                    kind: .todo,
+                    text: item.text,
+                    isDone: false,
+                    createdAt: nowProvider()
+                ),
+                at: 0
+            )
+            writeActiveMarkdown()
+            showMessage(l10n.msgSyncedToTodayInbox)
+            return true
+        }
+    }
+
+    /// Syncs a single Task or Note from a past day into today's Inbox (or directly to today's Big 3 if requested).
+    @discardableResult
+    public func syncArchivedInboxItemToToday(_ item: InboxItem, toBig3: Bool = false) -> Bool {
+        checkMidnightRollover()
+        if toBig3 {
+            guard document.big3Items.count < 3 else {
+                showMessage(l10n.msgBig3Full)
+                return false
+            }
+            document.big3Items.append(
+                Big3Item(
+                    text: item.text,
+                    isDone: false,
+                    sourceKind: item.kind,
+                    createdAt: nowProvider()
+                )
+            )
+            writeActiveMarkdown()
+            onBig3DidChange?()
+            showMessage(l10n.msgSyncedToTodayBig3)
+            return true
+        } else {
+            document.inbox.insert(
+                InboxItem(
+                    kind: item.kind,
+                    text: item.text,
+                    isDone: false,
+                    createdAt: nowProvider()
+                ),
+                at: 0
+            )
+            writeActiveMarkdown()
+            showMessage(l10n.msgSyncedToTodayInbox)
+            return true
+        }
+    }
+
     // MARK: - Midnight Rollover & Morning Whisper (Pure Markdown)
 
     @discardableResult
     public func checkMidnightRollover() -> Bool {
-        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: calendar)
+        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: activeCalendar)
         guard todayKey != document.activeDateKey else { return false }
 
         document.activeDateKey = todayKey
@@ -504,7 +598,8 @@ public final class DumpStore {
             let parsed = MarkdownDocumentCodec.parse(
                 content,
                 fallbackDateKey: document.activeDateKey,
-                referenceDate: nowProvider()
+                referenceDate: nowProvider(),
+                timeZone: activeTimeZone
             )
             document.big3Items = parsed.big3Items
             document.inbox = parsed.inbox
@@ -525,7 +620,7 @@ public final class DumpStore {
         lastSyncedMarkdown = nil
         detectedObsidianVault = ObsidianVaultDetector.detectVault(containing: settings.storagePath)
 
-        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: calendar)
+        let todayKey = DateKeyFormatter.dateKey(for: nowProvider(), calendar: activeCalendar)
         document.activeDateKey = todayKey
         document.big3Items = []
         document.inbox = []
@@ -552,7 +647,8 @@ public final class DumpStore {
         let parsed = MarkdownDocumentCodec.parse(
             content,
             fallbackDateKey: document.activeDateKey,
-            referenceDate: nowProvider()
+            referenceDate: nowProvider(),
+            timeZone: activeTimeZone
         )
         document.big3Items = parsed.big3Items
         document.inbox = parsed.inbox
@@ -584,7 +680,12 @@ public final class DumpStore {
                 continue
             }
 
-            let parsed = MarkdownDocumentCodec.parse(content, fallbackDateKey: stem, referenceDate: nowProvider())
+            let parsed = MarkdownDocumentCodec.parse(
+                content,
+                fallbackDateKey: stem,
+                referenceDate: nowProvider(),
+                timeZone: activeTimeZone
+            )
             let archive = DayArchive(
                 dateKey: stem,
                 fileURL: url,
@@ -666,7 +767,7 @@ public final class DumpStore {
             titleLine: document.titleLine,
             extraTrailingContent: document.extraTrailingContent
         )
-        let markdown = MarkdownDocumentCodec.render(day)
+        let markdown = MarkdownDocumentCodec.render(day, timeZone: activeTimeZone)
         let fileURL = activeMarkdownFileURL
 
         do {

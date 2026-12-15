@@ -318,4 +318,91 @@ struct DumpStoreTests {
         // Colliding Dec 13 file in destination was preserved intact
         #expect(try String(contentsOf: collidingFile, encoding: .utf8) == "# Keep Me")
     }
+
+    @Test("Switching timezone recalculates today's dateKey and timestamps accurately (US vs China)")
+    func timeZoneSwitching() throws {
+        let (settingsDir, notesDir) = try makeTempPair()
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        // 2026-12-14 20:00 UTC == 2026-12-14 15:00 in America/New_York == 2026-12-15 04:00 in Asia/Shanghai
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let instant = utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 20, minute: 0))!
+
+        let settings = AppSettings(
+            timeZoneIdentifier: "America/New_York",
+            storagePath: notesDir.path
+        )
+        let store = DumpStore(
+            settingsDirectoryURL: settingsDir,
+            initialSettings: settings,
+            nowProvider: { instant }
+        )
+        #expect(store.document.activeDateKey == "2026-12-14")
+        store.addBig3(text: "美东时间记录的任务")
+
+        // Switch timezone to China Standard Time (Asia/Shanghai)
+        store.settings.timeZoneIdentifier = "Asia/Shanghai"
+        #expect(store.document.activeDateKey == "2026-12-15")
+        #expect(store.document.archives.map(\.dateKey) == ["2026-12-14"])
+
+        // Capturing in Asia/Shanghai writes 04:00 timestamp into 2026-12-15.md
+        store.capture("北京时间新任务")
+        let shanghaiFile = try String(contentsOf: notesDir.appendingPathComponent("2026-12-15.md"), encoding: .utf8)
+        #expect(shanghaiFile.contains("`04:00`"))
+    }
+
+    @Test("Cherry-picks individual items from a past day archive into today without mutating past day")
+    func cherryPickArchiveItemsToToday() throws {
+        let (settingsDir, notesDir) = try makeTempPair()
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        let pastMD = """
+        ---
+        date: 2026-12-14
+        type: today-dump
+        ---
+
+        # Today Dump · 2026-12-14
+
+        ## Big 3
+        - [x] 昨天的核心目标
+
+        ## Tasks
+        - [ ] 昨天没做完的小任务 `14:20`
+
+        ## Notes
+        - `16:10` 昨天的一条好想法
+        """
+        let pastURL = notesDir.appendingPathComponent("2026-12-14.md")
+        try pastMD.write(to: pastURL, atomically: true, encoding: .utf8)
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let today = utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 0))!
+
+        let settings = AppSettings(timeZoneIdentifier: "UTC", storagePath: notesDir.path)
+        let store = DumpStore(
+            settingsDirectoryURL: settingsDir,
+            initialSettings: settings,
+            nowProvider: { today }
+        )
+
+        let archive = try #require(store.document.archives.first(where: { $0.dateKey == "2026-12-14" }))
+        let pastBig3 = try #require(archive.big3.first)
+        let pastTask = try #require(archive.inbox.first(where: { $0.kind == .todo }))
+        let pastNote = try #require(archive.inbox.first(where: { $0.kind == .note }))
+
+        #expect(store.syncArchivedBig3ToToday(pastBig3, preferBig3: true))
+        #expect(store.syncArchivedInboxItemToToday(pastTask, toBig3: false))
+        #expect(store.syncArchivedInboxItemToToday(pastNote, toBig3: false))
+
+        #expect(store.document.big3Items.map(\.text) == ["昨天的核心目标"])
+        #expect(store.document.big3Items.first?.isDone == false)
+        #expect(store.document.inbox.contains(where: { $0.text == "昨天没做完的小任务" && $0.kind == .todo }))
+        #expect(store.document.inbox.contains(where: { $0.text == "昨天的一条好想法" && $0.kind == .note }))
+
+        // Original past day file remains untouched
+        #expect(try String(contentsOf: pastURL, encoding: .utf8) == pastMD)
+    }
 }
