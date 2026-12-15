@@ -22,19 +22,15 @@ struct InboxDrawerView: View {
     @State private var editingBig3ID: UUID? = nil
     @State private var editingBig3Text: String = ""
     @State private var draggingBig3ID: UUID? = nil
-    @State private var big3DragOffsetY: CGFloat = 0
-    @State private var big3GrabOffsetY: CGFloat? = nil
-    @State private var big3LastPointerY: CGFloat? = nil
-    @State private var big3RowFrames: [UUID: CGRect] = [:]
+    @State private var big3DragTranslationY: CGFloat = 0
+    @State private var big3DragAccumulatedStepY: CGFloat = 0
     @State private var big3DidReorderDuringDrag: Bool = false
 
     @State private var editingInboxID: UUID? = nil
     @State private var editingInboxText: String = ""
     @State private var draggingInboxID: UUID? = nil
-    @State private var inboxDragOffsetY: CGFloat = 0
-    @State private var inboxGrabOffsetY: CGFloat? = nil
-    @State private var inboxLastPointerY: CGFloat? = nil
-    @State private var inboxRowFrames: [UUID: CGRect] = [:]
+    @State private var inboxDragTranslationY: CGFloat = 0
+    @State private var inboxDragAccumulatedStepY: CGFloat = 0
     @State private var inboxDidReorderDuringDrag: Bool = false
 
     @State private var hoveringInboxID: UUID? = nil
@@ -205,17 +201,32 @@ struct InboxDrawerView: View {
         let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : uiState.compactWidth
 
         return VStack(spacing: 0) {
-            Group {
-                if uiState.isExpanded {
-                    bezelHeader
-                        .padding(.horizontal, earWidth)
-                        .transition(.opacity)
-                } else {
-                    collapsedTopStrip(earInset: topEarRadius)
-                        .transition(.opacity)
-                }
+            ZStack {
+                collapsedTopStrip(earInset: 10)
+                    .frame(width: uiState.compactWidth, height: uiState.compactHeight)
+                    .opacity(uiState.isExpanded ? 0 : 1)
+                    .animation(
+                        uiState.isExpanded
+                            ? .easeOut(duration: 0.14)
+                            : .easeOut(duration: 0.22).delay(0.10),
+                        value: uiState.isExpanded
+                    )
+                    .allowsHitTesting(!uiState.isExpanded)
+
+                bezelHeader
+                    .frame(width: drawerWidth)
+                    .padding(.horizontal, earWidth)
+                    .opacity(uiState.isExpanded ? 1 : 0)
+                    .animation(
+                        uiState.isExpanded
+                            ? .easeOut(duration: 0.26).delay(0.08)
+                            : .easeIn(duration: 0.12),
+                        value: uiState.isExpanded
+                    )
+                    .allowsHitTesting(uiState.isExpanded)
             }
             .frame(width: targetWidth, height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
+            .clipped()
 
             if uiState.isExpanded {
                 VStack(spacing: 0) {
@@ -229,9 +240,19 @@ struct InboxDrawerView: View {
 
                     footerBar
                 }
+                .frame(width: drawerWidth)
                 .padding(.horizontal, earWidth)
                 .compositingGroup()
-                .transition(.opacity)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity
+                            .combined(with: .scale(scale: 0.975, anchor: .top))
+                            .combined(with: .offset(y: -8))
+                            .animation(.easeOut(duration: 0.28).delay(0.07)),
+                        removal: .opacity
+                            .animation(.easeIn(duration: 0.14))
+                    )
+                )
             }
         }
         .frame(width: targetWidth, alignment: .top)
@@ -585,17 +606,6 @@ struct InboxDrawerView: View {
                     }
                 }
                 .coordinateSpace(name: "big3List")
-                .onPreferenceChange(Big3RowFramePreferenceKey.self) { frames in
-                    if frames != big3RowFrames {
-                        big3RowFrames = frames
-                    }
-                    if let draggedID = draggingBig3ID,
-                       let pointerY = big3LastPointerY,
-                       let frame = frames[draggedID] {
-                        let desiredMidY = pointerY - (big3GrabOffsetY ?? 0)
-                        big3DragOffsetY = desiredMidY - frame.midY
-                    }
-                }
             }
         }
     }
@@ -826,16 +836,8 @@ struct InboxDrawerView: View {
                         )
                 )
         )
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: Big3RowFramePreferenceKey.self,
-                    value: [item.id: proxy.frame(in: .named("big3List"))]
-                )
-            }
-        )
         .scaleEffect(isBeingDragged ? 1.015 : 1.0)
-        .offset(y: isBeingDragged ? big3DragOffsetY : 0)
+        .offset(y: isBeingDragged ? (big3DragTranslationY - big3DragAccumulatedStepY) : 0)
         .zIndex(isBeingDragged ? 100 : 0)
         .onHover { hovering in
             hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
@@ -912,17 +914,6 @@ struct InboxDrawerView: View {
                         }
                         .padding(.vertical, 1)
                         .coordinateSpace(name: "inboxList")
-                        .onPreferenceChange(InboxRowFramePreferenceKey.self) { frames in
-                            if frames != inboxRowFrames {
-                                inboxRowFrames = frames
-                            }
-                            if let draggedID = draggingInboxID,
-                               let pointerY = inboxLastPointerY,
-                               let frame = frames[draggedID] {
-                                let desiredMidY = pointerY - (inboxGrabOffsetY ?? 0)
-                                inboxDragOffsetY = desiredMidY - frame.midY
-                            }
-                        }
                     }
                     .frame(maxHeight: 210)
                     .onChange(of: lastAppendedInboxID) { _, newID in
@@ -1186,16 +1177,8 @@ struct InboxDrawerView: View {
                         )
                 )
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: InboxRowFramePreferenceKey.self,
-                    value: [item.id: proxy.frame(in: .named("inboxList"))]
-                )
-            }
-        )
         .scaleEffect(isBeingDragged ? 1.015 : 1.0)
-        .offset(y: isBeingDragged ? inboxDragOffsetY : 0)
+        .offset(y: isBeingDragged ? (inboxDragTranslationY - inboxDragAccumulatedStepY) : 0)
         .zIndex(isBeingDragged ? 100 : 0)
         .onHover { hovering in
             hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
@@ -1666,37 +1649,42 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - 120Hz Direct Drag-to-Reorder Engine (Zero NSDraggingSession Latency)
+    // MARK: - 120Hz Direct Drag-to-Reorder Engine (Zero PreferenceKey Loops, Zero OS Drag Lag)
+
+    private func estimatedBig3RowStep(for item: Big3Item) -> CGFloat {
+        let lines = max(1, min(2, Int(ceil(Double(item.text.count) / 24.0))))
+        return (lines == 1 ? 40 : 56) + 5
+    }
+
+    private func estimatedInboxRowStep(for item: InboxItem) -> CGFloat {
+        let explicitLines = item.text.split(separator: "\n", omittingEmptySubsequences: false).count
+        let wrappedLines = Int(ceil(Double(max(1, item.text.count)) / 24.0))
+        let lines = max(1, min(4, max(explicitLines, wrappedLines)))
+        return CGFloat(35 + (lines - 1) * 18) + 2
+    }
 
     private func handleBig3DragChanged(itemID: UUID, value: DragGesture.Value) {
         if draggingBig3ID != itemID {
             disarmDelete()
             draggingBig3ID = itemID
+            big3DragAccumulatedStepY = 0
             big3DidReorderDuringDrag = false
             uiState.isDraggingItem = true
-            if let frame = big3RowFrames[itemID] {
-                big3GrabOffsetY = value.startLocation.y - frame.midY
-            } else {
-                big3GrabOffsetY = 0
-            }
         }
 
-        big3LastPointerY = value.location.y
-        let desiredMidY = value.location.y - (big3GrabOffsetY ?? 0)
-        if let currentFrame = big3RowFrames[itemID] {
-            big3DragOffsetY = desiredMidY - currentFrame.midY
-        } else {
-            big3DragOffsetY = value.translation.height
-        }
+        big3DragTranslationY = value.translation.height
+        let effectiveOffset = big3DragTranslationY - big3DragAccumulatedStepY
 
         let items = store.document.big3Items
         guard let currentIndex = items.firstIndex(where: { $0.id == itemID }) else { return }
 
         if currentIndex + 1 < items.count {
-            let nextID = items[currentIndex + 1].id
-            if let nextFrame = big3RowFrames[nextID], desiredMidY > nextFrame.midY {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    store.moveBig3(fromID: itemID, toID: nextID, persist: false)
+            let nextItem = items[currentIndex + 1]
+            let step = estimatedBig3RowStep(for: nextItem)
+            if effectiveOffset > step * 0.55 {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    store.moveBig3(fromID: itemID, toID: nextItem.id, persist: false)
+                    big3DragAccumulatedStepY += step
                 }
                 big3DidReorderDuringDrag = true
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1705,10 +1693,12 @@ struct InboxDrawerView: View {
         }
 
         if currentIndex - 1 >= 0 {
-            let prevID = items[currentIndex - 1].id
-            if let prevFrame = big3RowFrames[prevID], desiredMidY < prevFrame.midY {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    store.moveBig3(fromID: itemID, toID: prevID, persist: false)
+            let prevItem = items[currentIndex - 1]
+            let step = estimatedBig3RowStep(for: prevItem)
+            if effectiveOffset < -step * 0.55 {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    store.moveBig3(fromID: itemID, toID: prevItem.id, persist: false)
+                    big3DragAccumulatedStepY -= step
                 }
                 big3DidReorderDuringDrag = true
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1718,12 +1708,11 @@ struct InboxDrawerView: View {
 
     private func handleBig3DragEnded() {
         let shouldPersist = big3DidReorderDuringDrag
-        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
             draggingBig3ID = nil
-            big3DragOffsetY = 0
+            big3DragTranslationY = 0
+            big3DragAccumulatedStepY = 0
         }
-        big3GrabOffsetY = nil
-        big3LastPointerY = nil
         big3DidReorderDuringDrag = false
         uiState.isDraggingItem = false
         if shouldPersist {
@@ -1735,31 +1724,24 @@ struct InboxDrawerView: View {
         if draggingInboxID != itemID {
             disarmDelete()
             draggingInboxID = itemID
+            inboxDragAccumulatedStepY = 0
             inboxDidReorderDuringDrag = false
             uiState.isDraggingItem = true
-            if let frame = inboxRowFrames[itemID] {
-                inboxGrabOffsetY = value.startLocation.y - frame.midY
-            } else {
-                inboxGrabOffsetY = 0
-            }
         }
 
-        inboxLastPointerY = value.location.y
-        let desiredMidY = value.location.y - (inboxGrabOffsetY ?? 0)
-        if let currentFrame = inboxRowFrames[itemID] {
-            inboxDragOffsetY = desiredMidY - currentFrame.midY
-        } else {
-            inboxDragOffsetY = value.translation.height
-        }
+        inboxDragTranslationY = value.translation.height
+        let effectiveOffset = inboxDragTranslationY - inboxDragAccumulatedStepY
 
         let visibleItems = store.filteredInbox(activeFilter)
         guard let currentIndex = visibleItems.firstIndex(where: { $0.id == itemID }) else { return }
 
         if currentIndex + 1 < visibleItems.count {
-            let nextID = visibleItems[currentIndex + 1].id
-            if let nextFrame = inboxRowFrames[nextID], desiredMidY > nextFrame.midY {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    store.moveInboxItem(fromID: itemID, toID: nextID, persist: false)
+            let nextItem = visibleItems[currentIndex + 1]
+            let step = estimatedInboxRowStep(for: nextItem)
+            if effectiveOffset > step * 0.55 {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    store.moveInboxItem(fromID: itemID, toID: nextItem.id, persist: false)
+                    inboxDragAccumulatedStepY += step
                 }
                 inboxDidReorderDuringDrag = true
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1768,10 +1750,12 @@ struct InboxDrawerView: View {
         }
 
         if currentIndex - 1 >= 0 {
-            let prevID = visibleItems[currentIndex - 1].id
-            if let prevFrame = inboxRowFrames[prevID], desiredMidY < prevFrame.midY {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    store.moveInboxItem(fromID: itemID, toID: prevID, persist: false)
+            let prevItem = visibleItems[currentIndex - 1]
+            let step = estimatedInboxRowStep(for: prevItem)
+            if effectiveOffset < -step * 0.55 {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    store.moveInboxItem(fromID: itemID, toID: prevItem.id, persist: false)
+                    inboxDragAccumulatedStepY -= step
                 }
                 inboxDidReorderDuringDrag = true
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1781,12 +1765,11 @@ struct InboxDrawerView: View {
 
     private func handleInboxDragEnded() {
         let shouldPersist = inboxDidReorderDuringDrag
-        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
             draggingInboxID = nil
-            inboxDragOffsetY = 0
+            inboxDragTranslationY = 0
+            inboxDragAccumulatedStepY = 0
         }
-        inboxGrabOffsetY = nil
-        inboxLastPointerY = nil
         inboxDidReorderDuringDrag = false
         uiState.isDraggingItem = false
         if shouldPersist {
@@ -1796,14 +1779,12 @@ struct InboxDrawerView: View {
 
     private func resetAllDragStates() {
         draggingBig3ID = nil
-        big3DragOffsetY = 0
-        big3GrabOffsetY = nil
-        big3LastPointerY = nil
+        big3DragTranslationY = 0
+        big3DragAccumulatedStepY = 0
         big3DidReorderDuringDrag = false
         draggingInboxID = nil
-        inboxDragOffsetY = 0
-        inboxGrabOffsetY = nil
-        inboxLastPointerY = nil
+        inboxDragTranslationY = 0
+        inboxDragAccumulatedStepY = 0
         inboxDidReorderDuringDrag = false
     }
 
@@ -1822,21 +1803,5 @@ struct InboxDrawerView: View {
                 sound.play()
             }
         }
-    }
-}
-
-private struct Big3RowFramePreferenceKey: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
-
-private struct InboxRowFramePreferenceKey: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }

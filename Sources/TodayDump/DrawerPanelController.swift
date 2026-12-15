@@ -187,21 +187,22 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         let triggerSpring: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.88, blendDuration: 0.06)) {
+            // Organic Apple-style non-linear spring: fluid emergence with velvety deceleration.
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.82, blendDuration: 0.12)) {
                 self.uiState.isExpanded = true
             }
 
-            // Defer keyboard focus + IME activation until after the spring finishes on hover
-            // so macOS text-input setup never causes a mid-flight animation stutter.
-            let focusDelay: TimeInterval = (source == .hover) ? 0.24 : 0.05
+            // Defer keyboard focus + IME activation until the fluid spring glides to rest on hover
+            // so macOS text-input setup never disturbs the opening curve.
+            let focusDelay: TimeInterval = (source == .hover) ? 0.38 : 0.08
             DispatchQueue.main.asyncAfter(deadline: .now() + focusDelay) { [weak self] in
                 guard let self, self.uiState.isExpanded else { return }
                 self.panel.makeKey()
                 self.uiState.focusCaptureTrigger += 1
             }
 
-            // Belt-and-suspenders disk refresh after expand settles (DirectoryChangeWatcher already syncs live).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+            // Belt-and-suspenders disk refresh strictly after the animation settles.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) { [weak self] in
                 guard let self, self.uiState.isExpanded else { return }
                 self.store.reloadFromDisk(force: false)
             }
@@ -224,7 +225,8 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         guard uiState.isExpanded else { return }
 
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.90, blendDuration: 0.06)) {
+        // Asymmetric collapse curve: slightly crisper, taut glide back into the top bezel.
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.88, blendDuration: 0.10)) {
             uiState.isExpanded = false
             uiState.showArchiveView = false
             uiState.selectedArchiveDateKey = nil
@@ -234,7 +236,7 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         panel.resignKey()
 
         collapseShrinkTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(270))
+            try? await Task.sleep(for: .milliseconds(420))
             guard let self, !Task.isCancelled, !self.uiState.isExpanded else { return }
             self.settleCollapsedFrame()
         }
