@@ -73,6 +73,10 @@ struct InboxDrawerView: View {
         .onChange(of: editingInboxID) { _, _ in
             uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
         }
+        .onChange(of: uiState.dragEndTrigger) { _, _ in
+            draggingBig3ID = nil
+            draggingInboxID = nil
+        }
         .onChange(of: uiState.cancelInlineEditTrigger) { _, _ in
             withAnimation(.easeOut(duration: 0.14)) {
                 isAddingBig3Inline = false
@@ -101,8 +105,26 @@ struct InboxDrawerView: View {
                 focusTarget = .newBig3
             }
         }
+        .onChange(of: focusTarget) { oldValue, newValue in
+            // Auto-save inline edits when clicking elsewhere / losing focus (Esc clears editingID first to cancel)
+            if case let .editInbox(id) = oldValue, newValue != .editInbox(id), editingInboxID == id {
+                store.updateInboxText(id, text: editingInboxText)
+                editingInboxID = nil
+            }
+            if case let .editBig3(id) = oldValue, newValue != .editBig3(id), editingBig3ID == id {
+                store.updateBig3(id: id, text: editingBig3Text)
+                editingBig3ID = nil
+            }
+        }
         .onChange(of: uiState.isExpanded) { _, expanded in
             if !expanded {
+                // Save any active inline edit when dismissing drawer by clicking outside
+                if let id = editingInboxID {
+                    store.updateInboxText(id, text: editingInboxText)
+                }
+                if let id = editingBig3ID {
+                    store.updateBig3(id: id, text: editingBig3Text)
+                }
                 focusTarget = nil
                 editingBig3ID = nil
                 editingInboxID = nil
@@ -592,6 +614,8 @@ struct InboxDrawerView: View {
                 draggingBig3ID = item.id
                 uiState.isDraggingItem = true
                 return NSItemProvider(object: item.id.uuidString as NSString)
+            } preview: {
+                dragPreviewPill(text: item.text, accent: accentGold)
             }
 
             // Solid 24x24 hit target isolated from drag gestures so clicks always fire immediately
@@ -657,6 +681,8 @@ struct InboxDrawerView: View {
                         draggingBig3ID = item.id
                         uiState.isDraggingItem = true
                         return NSItemProvider(object: item.id.uuidString as NSString)
+                    } preview: {
+                        dragPreviewPill(text: item.text, accent: accentGold)
                     }
             }
 
@@ -729,24 +755,28 @@ struct InboxDrawerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+        .opacity(isBeingDragged ? 0.0 : 1.0)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(
-                    item.isFocused && !item.isDone
-                        ? accentGold.opacity(isHovered ? 0.11 : 0.08)
-                        : Color.white.opacity(isHovered ? 0.075 : 0.045)
+                    isBeingDragged
+                        ? accentGold.opacity(0.05)
+                        : (item.isFocused && !item.isDone
+                            ? accentGold.opacity(isHovered ? 0.11 : 0.08)
+                            : Color.white.opacity(isHovered ? 0.075 : 0.045))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(
                             isBeingDragged
-                                ? accentGold.opacity(0.55)
+                                ? accentGold.opacity(0.38)
                                 : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045)),
-                            lineWidth: (isBeingDragged || (item.isFocused && !item.isDone)) ? 0.9 : 0.5
+                            style: isBeingDragged
+                                ? StrokeStyle(lineWidth: 1.0, dash: [4, 3])
+                                : StrokeStyle(lineWidth: (item.isFocused && !item.isDone) ? 0.9 : 0.5)
                         )
                 )
         )
-        .opacity(isBeingDragged ? 0.72 : 1.0)
         .onHover { hovering in
             hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
         }
@@ -959,6 +989,8 @@ struct InboxDrawerView: View {
                         draggingInboxID = item.id
                         uiState.isDraggingItem = true
                         return NSItemProvider(object: item.id.uuidString as NSString)
+                    } preview: {
+                        dragPreviewPill(text: item.text, accent: Color.white.opacity(0.45))
                     }
             }
 
@@ -1046,22 +1078,42 @@ struct InboxDrawerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6.5)
+        .opacity(isBeingDragged ? 0.0 : 1.0)
         .background {
-            let bgOpacity: Double = isBeingDragged ? 0.09 : (isHovered || isEditing ? 0.055 : 0.0)
+            let bgOpacity: Double = isBeingDragged ? 0.04 : (isHovered || isEditing ? 0.055 : 0.0)
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color(white: 1.0, opacity: bgOpacity))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
-                            isBeingDragged ? accentGold.opacity(0.45) : (isEditing ? Color.white.opacity(0.18) : Color.clear),
-                            lineWidth: 0.6
+                            isBeingDragged ? accentGold.opacity(0.36) : (isEditing ? Color.white.opacity(0.18) : Color.clear),
+                            style: isBeingDragged
+                                ? StrokeStyle(lineWidth: 0.9, dash: [4, 3])
+                                : StrokeStyle(lineWidth: 0.6)
                         )
                 )
         }
-        .opacity(isBeingDragged ? 0.72 : 1.0)
         .onHover { hovering in
             hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
         }
+    }
+
+    private func dragPreviewPill(text: String, accent: Color) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.94))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(maxWidth: 340, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(red: 0.10, green: 0.11, blue: 0.13))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(accent.opacity(0.45), lineWidth: 0.8)
+                    )
+            )
     }
 
     // MARK: - Inline 2-Level Archive View (Past Days List -> Day Detail + Cherry-Pick Sync to Today)

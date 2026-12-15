@@ -20,6 +20,7 @@ final class DrawerUIState {
     var selectedArchiveDateKey: String? = nil
     var hasActiveDraftText: Bool = false
     var isDraggingItem: Bool = false
+    var dragEndTrigger: Int = 0
     var isEditingInline: Bool = false
     var cancelInlineEditTrigger: Int = 0
     var focusCaptureTrigger: Int = 0
@@ -47,6 +48,16 @@ final class ObsidianDrawerPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           let textView = firstResponder as? NSTextView,
+           let hitView = contentView?.hitTest(event.locationInWindow) {
+            // Clicking anywhere outside the currently active text field resigns focus so inline edits auto-save.
+            let activeContainer: NSView = textView.superview?.superview ?? textView
+            if !hitView.isDescendant(of: activeContainer) {
+                makeFirstResponder(nil)
+            }
+        }
+
         if event.type == .keyDown {
             let isComposing = (firstResponder as? NSTextView)?.hasMarkedText() == true
 
@@ -380,14 +391,32 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
             }
         }
 
-        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
-            self?.handlePointerMove(NSEvent.mouseLocation)
+        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseUp]) { [weak self] event in
+            if event.type == .leftMouseUp, let self, self.uiState.isDraggingItem {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    guard let self, self.uiState.isDraggingItem else { return }
+                    self.uiState.isDraggingItem = false
+                    self.uiState.dragEndTrigger += 1
+                }
+            } else {
+                self?.handlePointerMove(NSEvent.mouseLocation)
+            }
             return event
         }
 
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp]) { [weak self] event in
             Task { @MainActor in
-                self?.handleGlobalClick(NSEvent.mouseLocation)
+                if event.type == .leftMouseUp {
+                    if let self, self.uiState.isDraggingItem {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                            guard let self, self.uiState.isDraggingItem else { return }
+                            self.uiState.isDraggingItem = false
+                            self.uiState.dragEndTrigger += 1
+                        }
+                    }
+                } else {
+                    self?.handleGlobalClick(NSEvent.mouseLocation)
+                }
             }
         }
 
