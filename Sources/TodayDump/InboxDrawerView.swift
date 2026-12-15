@@ -41,6 +41,7 @@ struct InboxDrawerView: View {
     }
     @State private var pendingDelete: PendingDeleteTarget? = nil
     @State private var pendingDeleteResetTask: Task<Void, Never>? = nil
+    @State private var lastAppendedInboxID: UUID? = nil
 
     enum FocusTarget: Hashable {
         case capture
@@ -57,11 +58,33 @@ struct InboxDrawerView: View {
 
     private var t: L10n { store.l10n }
 
+    private var lockedCaptureKind: InboxKind? {
+        switch activeFilter {
+        case .all: return nil
+        case .todo: return .todo
+        case .note: return .note
+        }
+    }
+
     private var effectiveTodoMode: Bool {
+        if let locked = lockedCaptureKind {
+            return locked == .todo
+        }
         if !isTodoMode && CaptureParser.detectsTodoPrefix(captureText) {
             return true
         }
         return isTodoMode
+    }
+
+    private var capturePlaceholderText: String {
+        switch activeFilter {
+        case .all:
+            return effectiveTodoMode ? t.captureTodoPlaceholder : t.captureNotePlaceholder
+        case .todo:
+            return t.captureTodoLockedPlaceholder
+        case .note:
+            return t.captureNoteLockedPlaceholder
+        }
     }
 
     var body: some View {
@@ -111,6 +134,10 @@ struct InboxDrawerView: View {
             focusTarget = .capture
         }
         .onChange(of: uiState.toggleCaptureModeTrigger) { _, _ in
+            guard lockedCaptureKind == nil else {
+                focusTarget = .capture
+                return
+            }
             withAnimation(.easeOut(duration: 0.14)) {
                 isTodoMode.toggle()
             }
@@ -867,58 +894,74 @@ struct InboxDrawerView: View {
             if items.isEmpty {
                 emptyStreamPlaceholder
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 2) {
-                        ForEach(items) { item in
-                            inboxRow(item)
-                                .onDrop(
-                                    of: [UTType.text],
-                                    delegate: Big3ReorderDropDelegate(
-                                        targetID: item.id,
-                                        draggingID: $draggingInboxID,
-                                        isDraggingFlag: Binding(
-                                            get: { uiState.isDraggingItem },
-                                            set: { uiState.isDraggingItem = $0 }
-                                        ),
-                                        onMove: { fromID, toID in
-                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                                                store.moveInboxItem(fromID: fromID, toID: toID)
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 2) {
+                            ForEach(items) { item in
+                                inboxRow(item)
+                                    .id(item.id)
+                                    .onDrop(
+                                        of: [UTType.text],
+                                        delegate: Big3ReorderDropDelegate(
+                                            targetID: item.id,
+                                            draggingID: $draggingInboxID,
+                                            isDraggingFlag: Binding(
+                                                get: { uiState.isDraggingItem },
+                                                set: { uiState.isDraggingItem = $0 }
+                                            ),
+                                            onMove: { fromID, toID in
+                                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                                    store.moveInboxItem(fromID: fromID, toID: toID)
+                                                }
                                             }
-                                        }
+                                        )
                                     )
-                                )
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                    .frame(maxHeight: 210)
+                    .onChange(of: lastAppendedInboxID) { _, newID in
+                        guard let newID else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scrollProxy.scrollTo(newID, anchor: .bottom)
                         }
                     }
-                    .padding(.vertical, 1)
                 }
-                .frame(maxHeight: 210)
             }
 
             // Capture input dock anchored cleanly at the bottom
             HStack(spacing: 8) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        isTodoMode.toggle()
+                let modeBadge = Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.09))
+                    )
+
+                if let locked = lockedCaptureKind {
+                    modeBadge
+                        .help(locked == .todo ? t.lockedTodoHelp : t.lockedNoteHelp)
+                } else {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isTodoMode.toggle()
+                        }
+                        focusTarget = .capture
+                    } label: {
+                        modeBadge
                     }
-                    focusTarget = .capture
-                } label: {
-                    Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(effectiveTodoMode ? Color.blue.opacity(0.22) : Color.white.opacity(0.09))
-                        )
+                    .buttonStyle(.plain)
+                    .help(t.toggleModeHelp)
                 }
-                .buttonStyle(.plain)
-                .help(t.toggleModeHelp)
 
                 TextField(
                     "",
                     text: $captureText,
-                    prompt: Text(effectiveTodoMode ? t.captureTodoPlaceholder : t.captureNotePlaceholder)
+                    prompt: Text(capturePlaceholderText)
                         .foregroundStyle(Color.white.opacity(0.28)),
                     axis: .vertical
                 )
@@ -1625,9 +1668,10 @@ struct InboxDrawerView: View {
     }
 
     private func submitCapture() {
-        guard store.capture(captureText, forceTodo: isTodoMode) != nil else { return }
+        guard let item = store.capture(captureText, forceTodo: isTodoMode, lockedKind: lockedCaptureKind) else { return }
         captureText = ""
         uiState.hasActiveDraftText = false
+        lastAppendedInboxID = item.id
     }
 
     private func performCompletionFeedback() {

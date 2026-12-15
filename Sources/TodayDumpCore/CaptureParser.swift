@@ -21,10 +21,20 @@ public enum CaptureParser {
     }
 
     /// Parses user input into a clean Note or Todo. Returns nil when the resulting body is empty.
-    public static func parse(_ raw: String, forceTodo: Bool = false) -> ParsedCapture? {
+    /// When `lockedKind` is set (e.g., while viewing the Tasks-only or Notes-only filter tab),
+    /// the resulting item is strictly locked to that kind.
+    public static func parse(
+        _ raw: String,
+        forceTodo: Bool = false,
+        lockedKind: InboxKind? = nil
+    ) -> ParsedCapture? {
         let leadingTrimmed = dropLeadingWhitespace(raw)
         let trimmed = leadingTrimmed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        if lockedKind == .note {
+            return ParsedCapture(kind: .note, text: trimmed, isDone: false)
+        }
 
         if let match = matchTodoPrefix(leadingTrimmed) {
             let body = match.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -32,8 +42,9 @@ public enum CaptureParser {
             return ParsedCapture(kind: .todo, text: body, isDone: match.isDone)
         }
 
+        let resolvedKind: InboxKind = lockedKind ?? (forceTodo ? .todo : .note)
         return ParsedCapture(
-            kind: forceTodo ? .todo : .note,
+            kind: resolvedKind,
             text: trimmed,
             isDone: false
         )

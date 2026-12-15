@@ -468,21 +468,32 @@ struct DumpStoreTests {
         let t2 = try #require(store.capture("任务二"))
         let n1 = try #require(store.capture("闪念一", forceTodo: false))
 
+        // Appended in chronological order (newest at the bottom)
+        #expect(store.document.inbox.map(\.text) == ["任务一", "任务二", "闪念一"])
+
+        // Locked kind strictly enforces Todo in Tasks tab and Note in Notes tab (even with todo prefixes)
+        let lockedNote = try #require(store.capture("- 看起来像待办但必须在闪念里", forceTodo: true, lockedKind: .note))
+        #expect(lockedNote.kind == .note)
+        #expect(lockedNote.text == "- 看起来像待办但必须在闪念里")
+        let lockedTodo = try #require(store.capture("纯文本但在待办分类下", forceTodo: false, lockedKind: .todo))
+        #expect(lockedTodo.kind == .todo)
+        #expect(store.document.inbox.last?.id == lockedTodo.id)
+
         // Edit text inline
         store.updateInboxText(t1.id, text: "任务一（已修改）")
         store.updateInboxText(n1.id, text: "闪念一（补充细节）")
 
-        // Move t1 before t2 (t2 was inserted at 0, so currently [n1, t2, t1])
-        store.moveInboxItem(fromID: t1.id, toID: t2.id)
+        // Move t2 before t1 (chronologically [t1, t2, ...])
+        store.moveInboxItem(fromID: t2.id, toID: t1.id)
 
         let todoTexts = store.document.inbox.filter { $0.kind == .todo }.map(\.text)
-        #expect(todoTexts == ["任务一（已修改）", "任务二"])
+        #expect(todoTexts == ["任务二", "任务一（已修改）", "纯文本但在待办分类下"])
 
         // Verify persisted order in Markdown
         let md = try String(contentsOf: notesDir.appendingPathComponent("2026-12-15.md"), encoding: .utf8)
-        let r1 = try #require(md.range(of: "任务一（已修改）"))
         let r2 = try #require(md.range(of: "任务二"))
-        #expect(r1.lowerBound < r2.lowerBound)
+        let r1 = try #require(md.range(of: "任务一（已修改）"))
+        #expect(r2.lowerBound < r1.lowerBound)
         #expect(md.contains("闪念一（补充细节）"))
     }
 }

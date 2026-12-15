@@ -183,9 +183,9 @@ public final class DumpStore {
     // MARK: - Capture & Inbox Actions
 
     @discardableResult
-    public func capture(_ rawText: String, forceTodo: Bool = true) -> InboxItem? {
+    public func capture(_ rawText: String, forceTodo: Bool = true, lockedKind: InboxKind? = nil) -> InboxItem? {
         checkMidnightRollover()
-        guard let parsed = CaptureParser.parse(rawText, forceTodo: forceTodo) else { return nil }
+        guard let parsed = CaptureParser.parse(rawText, forceTodo: forceTodo, lockedKind: lockedKind) else { return nil }
         let now = nowProvider()
         let item = InboxItem(
             kind: parsed.kind,
@@ -194,7 +194,7 @@ public final class DumpStore {
             createdAt: now,
             completedAt: parsed.isDone ? now : nil
         )
-        document.inbox.insert(item, at: 0)
+        document.inbox.append(item)
         writeActiveMarkdown()
         return item
     }
@@ -468,14 +468,13 @@ public final class DumpStore {
             showMessage(l10n.msgSyncedToTodayBig3)
             return true
         } else {
-            document.inbox.insert(
+            document.inbox.append(
                 InboxItem(
                     kind: .todo,
                     text: item.text,
                     isDone: false,
                     createdAt: nowProvider()
-                ),
-                at: 0
+                )
             )
             writeActiveMarkdown()
             showMessage(l10n.msgSyncedToTodayInbox)
@@ -505,14 +504,13 @@ public final class DumpStore {
             showMessage(l10n.msgSyncedToTodayBig3)
             return true
         } else {
-            document.inbox.insert(
+            document.inbox.append(
                 InboxItem(
                     kind: item.kind,
                     text: item.text,
                     isDone: false,
                     createdAt: nowProvider()
-                ),
-                at: 0
+                )
             )
             writeActiveMarkdown()
             showMessage(l10n.msgSyncedToTodayInbox)

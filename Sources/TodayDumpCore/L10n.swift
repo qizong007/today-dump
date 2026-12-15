@@ -162,11 +162,19 @@ public struct L10n: Sendable {
     public var modeTodo: String { "Todo" }
     public var modeNote: String { "Note" }
     public var toggleModeHelp: String { pick("按 Tab 切换 Todo / Note", "按 Tab 切換 Todo / Note", "Press Tab to switch Todo / Note") }
+    public var lockedTodoHelp: String { pick("当前在「待办」分类下，仅添加 Todo", "目前在「待辦」分類下，僅新增 Todo", "Locked to Tasks in this tab") }
+    public var lockedNoteHelp: String { pick("当前在「闪念」分类下，仅添加 Note", "目前在「閃念」分類下，僅新增 Note", "Locked to Notes in this tab") }
     public var captureTodoPlaceholder: String {
         pick("记一条待办… 按 Tab 切闪念", "記一條待辦… 按 Tab 切閃念", "Add a task… Tab for note")
     }
     public var captureNotePlaceholder: String {
         pick("记一条闪念… 按 Tab 切待办", "記一條閃念… 按 Tab 切待辦", "Jot a thought… Tab for task")
+    }
+    public var captureTodoLockedPlaceholder: String {
+        pick("记一条待办…", "記一條待辦…", "Add a task…")
+    }
+    public var captureNoteLockedPlaceholder: String {
+        pick("记一条闪念…", "記一條閃念…", "Jot a thought…")
     }
     public var clearCompleted: String { pick("清理已完成", "清理已完成", "Clear done") }
     public func itemCount(_ count: Int) -> String {
