@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import TodayDumpCore
-import UniformTypeIdentifiers
 
 struct InboxDrawerView: View {
     @Bindable var store: DumpStore
@@ -23,10 +22,20 @@ struct InboxDrawerView: View {
     @State private var editingBig3ID: UUID? = nil
     @State private var editingBig3Text: String = ""
     @State private var draggingBig3ID: UUID? = nil
+    @State private var big3DragOffsetY: CGFloat = 0
+    @State private var big3GrabOffsetY: CGFloat? = nil
+    @State private var big3LastPointerY: CGFloat? = nil
+    @State private var big3RowFrames: [UUID: CGRect] = [:]
+    @State private var big3DidReorderDuringDrag: Bool = false
 
     @State private var editingInboxID: UUID? = nil
     @State private var editingInboxText: String = ""
     @State private var draggingInboxID: UUID? = nil
+    @State private var inboxDragOffsetY: CGFloat = 0
+    @State private var inboxGrabOffsetY: CGFloat? = nil
+    @State private var inboxLastPointerY: CGFloat? = nil
+    @State private var inboxRowFrames: [UUID: CGRect] = [:]
+    @State private var inboxDidReorderDuringDrag: Bool = false
 
     @State private var hoveringInboxID: UUID? = nil
     @State private var hoveringBig3ID: UUID? = nil
@@ -106,8 +115,7 @@ struct InboxDrawerView: View {
             uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil || editingInboxID != nil
         }
         .onChange(of: uiState.dragEndTrigger) { _, _ in
-            draggingBig3ID = nil
-            draggingInboxID = nil
+            resetAllDragStates()
         }
         .onChange(of: uiState.cancelInlineEditTrigger) { _, _ in
             withAnimation(.easeOut(duration: 0.14)) {
@@ -177,8 +185,7 @@ struct InboxDrawerView: View {
                 editingBig3ID = nil
                 editingInboxID = nil
                 isAddingBig3Inline = false
-                draggingBig3ID = nil
-                draggingInboxID = nil
+                resetAllDragStates()
                 syncedArchiveItemIDs.removeAll()
                 disarmDelete()
                 uiState.isDraggingItem = false
@@ -223,12 +230,8 @@ struct InboxDrawerView: View {
                     footerBar
                 }
                 .padding(.horizontal, earWidth)
-                .transition(
-                    .asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)),
-                        removal: .opacity
-                    )
-                )
+                .compositingGroup()
+                .transition(.opacity)
             }
         }
         .frame(width: targetWidth, alignment: .top)
@@ -574,27 +577,23 @@ struct InboxDrawerView: View {
                 VStack(spacing: 5) {
                     ForEach(Array(store.document.big3Items.enumerated()), id: \.element.id) { index, item in
                         big3ItemRow(item: item, index: index)
-                            .onDrop(
-                                of: [UTType.text],
-                                delegate: Big3ReorderDropDelegate(
-                                    targetID: item.id,
-                                    draggingID: $draggingBig3ID,
-                                    isDraggingFlag: Binding(
-                                        get: { uiState.isDraggingItem },
-                                        set: { uiState.isDraggingItem = $0 }
-                                    ),
-                                    onMove: { fromID, toID in
-                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                                            store.moveBig3(fromID: fromID, toID: toID)
-                                        }
-                                    }
-                                )
-                            )
                     }
 
                     if isAddingBig3Inline && store.canAddBig3 {
                         big3QuickAddRow(placeholder: t.big3AddPlaceholder)
                             .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .coordinateSpace(name: "big3List")
+                .onPreferenceChange(Big3RowFramePreferenceKey.self) { frames in
+                    if frames != big3RowFrames {
+                        big3RowFrames = frames
+                    }
+                    if let draggedID = draggingBig3ID,
+                       let pointerY = big3LastPointerY,
+                       let frame = frames[draggedID] {
+                        let desiredMidY = pointerY - (big3GrabOffsetY ?? 0)
+                        big3DragOffsetY = desiredMidY - frame.midY
                     }
                 }
             }
@@ -712,14 +711,15 @@ struct InboxDrawerView: View {
                         editingBig3ID = item.id
                         focusTarget = .editBig3(item.id)
                     }
-                    .onDrag {
-                        disarmDelete()
-                        draggingBig3ID = item.id
-                        uiState.isDraggingItem = true
-                        return NSItemProvider(object: item.id.uuidString as NSString)
-                    } preview: {
-                        dragPreviewPill(text: item.text, accent: accentGold)
-                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 5, coordinateSpace: .named("big3List"))
+                            .onChanged { value in
+                                handleBig3DragChanged(itemID: item.id, value: value)
+                            }
+                            .onEnded { _ in
+                                handleBig3DragEnded()
+                            }
+                    )
             }
 
             if editingBig3ID != item.id {
@@ -737,7 +737,7 @@ struct InboxDrawerView: View {
                         }
                     )
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-                } else if isHovered {
+                } else if isHovered && draggingBig3ID == nil {
                     HStack(spacing: 3) {
                         if !item.isDone {
                             Button {
@@ -803,12 +803,11 @@ struct InboxDrawerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .opacity(isBeingDragged ? 0.0 : 1.0)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(
                     isBeingDragged
-                        ? accentGold.opacity(0.05)
+                        ? Color(red: 0.11, green: 0.12, blue: 0.145)
                         : (isConfirmingDelete
                             ? deleteRed.opacity(0.09)
                             : (item.isFocused && !item.isDone
@@ -819,16 +818,25 @@ struct InboxDrawerView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(
                             isBeingDragged
-                                ? accentGold.opacity(0.38)
+                                ? accentGold.opacity(0.55)
                                 : (isConfirmingDelete
                                     ? deleteRed.opacity(0.42)
                                     : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045))),
-                            style: isBeingDragged
-                                ? StrokeStyle(lineWidth: 1.0, dash: [4, 3])
-                                : StrokeStyle(lineWidth: (isConfirmingDelete || (item.isFocused && !item.isDone)) ? 0.9 : 0.5)
+                            lineWidth: (isBeingDragged || isConfirmingDelete || (item.isFocused && !item.isDone)) ? 0.9 : 0.5
                         )
                 )
         )
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: Big3RowFramePreferenceKey.self,
+                    value: [item.id: proxy.frame(in: .named("big3List"))]
+                )
+            }
+        )
+        .scaleEffect(isBeingDragged ? 1.015 : 1.0)
+        .offset(y: isBeingDragged ? big3DragOffsetY : 0)
+        .zIndex(isBeingDragged ? 100 : 0)
         .onHover { hovering in
             hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
         }
@@ -896,29 +904,25 @@ struct InboxDrawerView: View {
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 2) {
+                        VStack(spacing: 2) {
                             ForEach(items) { item in
                                 inboxRow(item)
                                     .id(item.id)
-                                    .onDrop(
-                                        of: [UTType.text],
-                                        delegate: Big3ReorderDropDelegate(
-                                            targetID: item.id,
-                                            draggingID: $draggingInboxID,
-                                            isDraggingFlag: Binding(
-                                                get: { uiState.isDraggingItem },
-                                                set: { uiState.isDraggingItem = $0 }
-                                            ),
-                                            onMove: { fromID, toID in
-                                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                                                    store.moveInboxItem(fromID: fromID, toID: toID)
-                                                }
-                                            }
-                                        )
-                                    )
                             }
                         }
                         .padding(.vertical, 1)
+                        .coordinateSpace(name: "inboxList")
+                        .onPreferenceChange(InboxRowFramePreferenceKey.self) { frames in
+                            if frames != inboxRowFrames {
+                                inboxRowFrames = frames
+                            }
+                            if let draggedID = draggingInboxID,
+                               let pointerY = inboxLastPointerY,
+                               let frame = frames[draggedID] {
+                                let desiredMidY = pointerY - (inboxGrabOffsetY ?? 0)
+                                inboxDragOffsetY = desiredMidY - frame.midY
+                            }
+                        }
                     }
                     .frame(maxHeight: 210)
                     .onChange(of: lastAppendedInboxID) { _, newID in
@@ -1069,14 +1073,15 @@ struct InboxDrawerView: View {
                         editingInboxID = item.id
                         focusTarget = .editInbox(item.id)
                     }
-                    .onDrag {
-                        disarmDelete()
-                        draggingInboxID = item.id
-                        uiState.isDraggingItem = true
-                        return NSItemProvider(object: item.id.uuidString as NSString)
-                    } preview: {
-                        dragPreviewPill(text: item.text, accent: Color.white.opacity(0.45))
-                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 5, coordinateSpace: .named("inboxList"))
+                            .onChanged { value in
+                                handleInboxDragChanged(itemID: item.id, value: value)
+                            }
+                            .onEnded { _ in
+                                handleInboxDragEnded()
+                            }
+                    )
             }
 
             if !isEditing && isConfirmingDelete {
@@ -1093,7 +1098,7 @@ struct InboxDrawerView: View {
                     }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-            } else if isHovered && !isEditing {
+            } else if isHovered && !isEditing && draggingInboxID == nil {
                 HStack(spacing: 3) {
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -1163,44 +1168,38 @@ struct InboxDrawerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6.5)
-        .opacity(isBeingDragged ? 0.0 : 1.0)
         .background {
-            let bgOpacity: Double = isBeingDragged ? 0.04 : (isHovered || isEditing ? 0.055 : 0.0)
+            let bgOpacity: Double = isHovered || isEditing ? 0.055 : 0.0
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isConfirmingDelete ? deleteRed.opacity(0.08) : Color(white: 1.0, opacity: bgOpacity))
+                .fill(
+                    isBeingDragged
+                        ? Color(red: 0.11, green: 0.12, blue: 0.145)
+                        : (isConfirmingDelete ? deleteRed.opacity(0.08) : Color(white: 1.0, opacity: bgOpacity))
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
                             isBeingDragged
-                                ? accentGold.opacity(0.36)
+                                ? Color.white.opacity(0.26)
                                 : (isConfirmingDelete ? deleteRed.opacity(0.40) : (isEditing ? Color.white.opacity(0.18) : Color.clear)),
-                            style: isBeingDragged
-                                ? StrokeStyle(lineWidth: 0.9, dash: [4, 3])
-                                : StrokeStyle(lineWidth: isConfirmingDelete ? 0.8 : 0.6)
+                            lineWidth: (isBeingDragged || isConfirmingDelete) ? 0.8 : 0.6
                         )
                 )
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: InboxRowFramePreferenceKey.self,
+                    value: [item.id: proxy.frame(in: .named("inboxList"))]
+                )
+            }
+        )
+        .scaleEffect(isBeingDragged ? 1.015 : 1.0)
+        .offset(y: isBeingDragged ? inboxDragOffsetY : 0)
+        .zIndex(isBeingDragged ? 100 : 0)
         .onHover { hovering in
             hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
         }
-    }
-
-    private func dragPreviewPill(text: String, accent: Color) -> some View {
-        Text(text)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.94))
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .frame(maxWidth: 340, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color(red: 0.10, green: 0.11, blue: 0.13))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(accent.opacity(0.45), lineWidth: 0.8)
-                    )
-            )
     }
 
     // MARK: - Inline 2-Level Archive View (Past Days List -> Day Detail + Cherry-Pick Sync to Today)
@@ -1667,6 +1666,147 @@ struct InboxDrawerView: View {
         }
     }
 
+    // MARK: - 120Hz Direct Drag-to-Reorder Engine (Zero NSDraggingSession Latency)
+
+    private func handleBig3DragChanged(itemID: UUID, value: DragGesture.Value) {
+        if draggingBig3ID != itemID {
+            disarmDelete()
+            draggingBig3ID = itemID
+            big3DidReorderDuringDrag = false
+            uiState.isDraggingItem = true
+            if let frame = big3RowFrames[itemID] {
+                big3GrabOffsetY = value.startLocation.y - frame.midY
+            } else {
+                big3GrabOffsetY = 0
+            }
+        }
+
+        big3LastPointerY = value.location.y
+        let desiredMidY = value.location.y - (big3GrabOffsetY ?? 0)
+        if let currentFrame = big3RowFrames[itemID] {
+            big3DragOffsetY = desiredMidY - currentFrame.midY
+        } else {
+            big3DragOffsetY = value.translation.height
+        }
+
+        let items = store.document.big3Items
+        guard let currentIndex = items.firstIndex(where: { $0.id == itemID }) else { return }
+
+        if currentIndex + 1 < items.count {
+            let nextID = items[currentIndex + 1].id
+            if let nextFrame = big3RowFrames[nextID], desiredMidY > nextFrame.midY {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    store.moveBig3(fromID: itemID, toID: nextID, persist: false)
+                }
+                big3DidReorderDuringDrag = true
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                return
+            }
+        }
+
+        if currentIndex - 1 >= 0 {
+            let prevID = items[currentIndex - 1].id
+            if let prevFrame = big3RowFrames[prevID], desiredMidY < prevFrame.midY {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    store.moveBig3(fromID: itemID, toID: prevID, persist: false)
+                }
+                big3DidReorderDuringDrag = true
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        }
+    }
+
+    private func handleBig3DragEnded() {
+        let shouldPersist = big3DidReorderDuringDrag
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
+            draggingBig3ID = nil
+            big3DragOffsetY = 0
+        }
+        big3GrabOffsetY = nil
+        big3LastPointerY = nil
+        big3DidReorderDuringDrag = false
+        uiState.isDraggingItem = false
+        if shouldPersist {
+            store.commitBig3Reorder()
+        }
+    }
+
+    private func handleInboxDragChanged(itemID: UUID, value: DragGesture.Value) {
+        if draggingInboxID != itemID {
+            disarmDelete()
+            draggingInboxID = itemID
+            inboxDidReorderDuringDrag = false
+            uiState.isDraggingItem = true
+            if let frame = inboxRowFrames[itemID] {
+                inboxGrabOffsetY = value.startLocation.y - frame.midY
+            } else {
+                inboxGrabOffsetY = 0
+            }
+        }
+
+        inboxLastPointerY = value.location.y
+        let desiredMidY = value.location.y - (inboxGrabOffsetY ?? 0)
+        if let currentFrame = inboxRowFrames[itemID] {
+            inboxDragOffsetY = desiredMidY - currentFrame.midY
+        } else {
+            inboxDragOffsetY = value.translation.height
+        }
+
+        let visibleItems = store.filteredInbox(activeFilter)
+        guard let currentIndex = visibleItems.firstIndex(where: { $0.id == itemID }) else { return }
+
+        if currentIndex + 1 < visibleItems.count {
+            let nextID = visibleItems[currentIndex + 1].id
+            if let nextFrame = inboxRowFrames[nextID], desiredMidY > nextFrame.midY {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    store.moveInboxItem(fromID: itemID, toID: nextID, persist: false)
+                }
+                inboxDidReorderDuringDrag = true
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                return
+            }
+        }
+
+        if currentIndex - 1 >= 0 {
+            let prevID = visibleItems[currentIndex - 1].id
+            if let prevFrame = inboxRowFrames[prevID], desiredMidY < prevFrame.midY {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    store.moveInboxItem(fromID: itemID, toID: prevID, persist: false)
+                }
+                inboxDidReorderDuringDrag = true
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        }
+    }
+
+    private func handleInboxDragEnded() {
+        let shouldPersist = inboxDidReorderDuringDrag
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
+            draggingInboxID = nil
+            inboxDragOffsetY = 0
+        }
+        inboxGrabOffsetY = nil
+        inboxLastPointerY = nil
+        inboxDidReorderDuringDrag = false
+        uiState.isDraggingItem = false
+        if shouldPersist {
+            store.commitInboxReorder()
+        }
+    }
+
+    private func resetAllDragStates() {
+        draggingBig3ID = nil
+        big3DragOffsetY = 0
+        big3GrabOffsetY = nil
+        big3LastPointerY = nil
+        big3DidReorderDuringDrag = false
+        draggingInboxID = nil
+        inboxDragOffsetY = 0
+        inboxGrabOffsetY = nil
+        inboxLastPointerY = nil
+        inboxDidReorderDuringDrag = false
+    }
+
     private func submitCapture() {
         guard let item = store.capture(captureText, forceTodo: isTodoMode, lockedKind: lockedCaptureKind) else { return }
         captureText = ""
@@ -1685,26 +1825,18 @@ struct InboxDrawerView: View {
     }
 }
 
-private struct Big3ReorderDropDelegate: DropDelegate {
-    let targetID: UUID
-    @Binding var draggingID: UUID?
-    @Binding var isDraggingFlag: Bool
-    let onMove: (UUID, UUID) -> Void
+private struct Big3RowFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
 
-    func dropEntered(info: DropInfo) {
-        guard let sourceID = draggingID, sourceID != targetID else { return }
-        onMove(sourceID, targetID)
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
+}
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+private struct InboxRowFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggingID = nil
-        isDraggingFlag = false
-        return true
-    }
-
-    func dropExited(info: DropInfo) {}
 }

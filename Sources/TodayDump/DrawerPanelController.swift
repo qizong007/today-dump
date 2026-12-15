@@ -154,7 +154,6 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         collapseShrinkTask = nil
 
         store.checkMidnightRollover()
-        store.reloadFromDisk(force: false)
         openSource = source
 
         let screen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first
@@ -170,32 +169,46 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         )
 
         // Stage 1: Expand the transparent canvas window while SwiftUI is still in its exact collapsed silhouette.
-        // Zero visual jump: the top bar stays pixel-identical before springing open on the next frame.
+        // Zero visual jump: give WindowServer 1 clean frame to commit the new backing store before starting the spring.
         let needsFrameResize = panel.frame != expandedFrame
         if needsFrameResize {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             panel.pinnedTargetFrame = expandedFrame
             panel.setFrame(expandedFrame, display: false)
-            panel.contentView?.layoutSubtreeIfNeeded()
+            CATransaction.commit()
         }
 
         panel.allowsKeyActivation = true
         panel.orderFrontRegardless()
-        panel.makeKeyAndOrderFront(nil)
+        if source != .hover {
+            panel.makeKeyAndOrderFront(nil)
+        }
 
         let triggerSpring: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.86, blendDuration: 0.08)) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.88, blendDuration: 0.06)) {
                 self.uiState.isExpanded = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+
+            // Defer keyboard focus + IME activation until after the spring finishes on hover
+            // so macOS text-input setup never causes a mid-flight animation stutter.
+            let focusDelay: TimeInterval = (source == .hover) ? 0.24 : 0.05
+            DispatchQueue.main.asyncAfter(deadline: .now() + focusDelay) { [weak self] in
                 guard let self, self.uiState.isExpanded else { return }
                 self.panel.makeKey()
                 self.uiState.focusCaptureTrigger += 1
             }
+
+            // Belt-and-suspenders disk refresh after expand settles (DirectoryChangeWatcher already syncs live).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+                guard let self, self.uiState.isExpanded else { return }
+                self.store.reloadFromDisk(force: false)
+            }
         }
 
         if needsFrameResize {
-            DispatchQueue.main.async(execute: triggerSpring)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: triggerSpring)
         } else {
             triggerSpring()
         }

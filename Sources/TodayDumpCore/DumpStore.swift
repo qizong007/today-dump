@@ -234,7 +234,7 @@ public final class DumpStore {
         showMessage(l10n.msgSaved)
     }
 
-    public func moveInboxItem(fromID sourceID: UUID, toID destinationID: UUID) {
+    public func moveInboxItem(fromID sourceID: UUID, toID destinationID: UUID, persist: Bool = true) {
         guard sourceID != destinationID,
               let fromIndex = document.inbox.firstIndex(where: { $0.id == sourceID }),
               let toIndex = document.inbox.firstIndex(where: { $0.id == destinationID }) else {
@@ -242,6 +242,12 @@ public final class DumpStore {
         }
         let moved = document.inbox.remove(at: fromIndex)
         document.inbox.insert(moved, at: toIndex)
+        if persist {
+            writeActiveMarkdown()
+        }
+    }
+
+    public func commitInboxReorder() {
         writeActiveMarkdown()
     }
 
@@ -343,7 +349,7 @@ public final class DumpStore {
         return toggleBig3(id: document.big3Items[index].id)
     }
 
-    public func moveBig3(fromID sourceID: UUID, toID destinationID: UUID) {
+    public func moveBig3(fromID sourceID: UUID, toID destinationID: UUID, persist: Bool = true) {
         guard sourceID != destinationID,
               let fromIndex = document.big3Items.firstIndex(where: { $0.id == sourceID }),
               let toIndex = document.big3Items.firstIndex(where: { $0.id == destinationID }) else {
@@ -351,6 +357,13 @@ public final class DumpStore {
         }
         let moved = document.big3Items.remove(at: fromIndex)
         document.big3Items.insert(moved, at: toIndex)
+        if persist {
+            writeActiveMarkdown()
+            onBig3DidChange?()
+        }
+    }
+
+    public func commitBig3Reorder() {
         writeActiveMarkdown()
         onBig3DidChange?()
     }

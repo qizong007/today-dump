@@ -89,19 +89,33 @@ public struct L10n: Sendable {
     }
 
     // MARK: - Date Header
+    private static let headerFormatterLock = NSLock()
+    nonisolated(unsafe) private static var headerFormatters: [String: DateFormatter] = [:]
+
     public func headerDate(for date: Date, timeZone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.timeZone = timeZone
-        switch lang {
-        case .zhHans:
-            formatter.locale = Locale(identifier: "zh_Hans_CN")
-            formatter.dateFormat = "M月d日 · EEE"
-        case .zhHant:
-            formatter.locale = Locale(identifier: "zh_Hant_TW")
-            formatter.dateFormat = "M月d日 · EEE"
-        case .en:
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "EEE · MMM d"
+        let key = "\(lang.rawValue)|\(timeZone.identifier)"
+        Self.headerFormatterLock.lock()
+        defer { Self.headerFormatterLock.unlock() }
+
+        let formatter: DateFormatter
+        if let cached = Self.headerFormatters[key] {
+            formatter = cached
+        } else {
+            let created = DateFormatter()
+            created.timeZone = timeZone
+            switch lang {
+            case .zhHans:
+                created.locale = Locale(identifier: "zh_Hans_CN")
+                created.dateFormat = "M月d日 · EEE"
+            case .zhHant:
+                created.locale = Locale(identifier: "zh_Hant_TW")
+                created.dateFormat = "M月d日 · EEE"
+            case .en:
+                created.locale = Locale(identifier: "en_US_POSIX")
+                created.dateFormat = "EEE · MMM d"
+            }
+            Self.headerFormatters[key] = created
+            formatter = created
         }
         return formatter.string(from: date)
     }
