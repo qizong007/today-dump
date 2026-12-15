@@ -23,6 +23,8 @@ final class DrawerUIState {
     var dragEndTrigger: Int = 0
     var isEditingInline: Bool = false
     var cancelInlineEditTrigger: Int = 0
+    var hasPendingDeleteConfirmation: Bool = false
+    var cancelDeleteConfirmationTrigger: Int = 0
     var focusCaptureTrigger: Int = 0
     var focusBig3IndexTrigger: (index: Int, token: Int) = (0, 0)
     var toggleCaptureModeTrigger: Int = 0
@@ -280,6 +282,10 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         panel.onEscapeKey = { [weak self] in
             guard let self, self.uiState.isExpanded else { return false }
+            if self.uiState.hasPendingDeleteConfirmation {
+                self.uiState.cancelDeleteConfirmationTrigger += 1
+                return true
+            }
             if self.uiState.isEditingInline {
                 self.uiState.cancelInlineEditTrigger += 1
                 return true

@@ -34,6 +34,14 @@ struct InboxDrawerView: View {
     @State private var hoveringArchiveDayKey: String? = nil
     @State private var syncedArchiveItemIDs: Set<UUID> = []
 
+    enum PendingDeleteTarget: Equatable {
+        case big3(UUID)
+        case inbox(UUID)
+        case clearCompleted
+    }
+    @State private var pendingDelete: PendingDeleteTarget? = nil
+    @State private var pendingDeleteResetTask: Task<Void, Never>? = nil
+
     enum FocusTarget: Hashable {
         case capture
         case newBig3
@@ -44,6 +52,7 @@ struct InboxDrawerView: View {
 
     private let accentGold = Color(red: 0.96, green: 0.76, blue: 0.42)
     private let doneGreen = Color(red: 0.20, green: 0.83, blue: 0.60)
+    private let deleteRed = Color(red: 0.94, green: 0.32, blue: 0.30)
     private let obsidianBlack = Color(red: 0.02, green: 0.02, blue: 0.025)
 
     private var t: L10n { store.l10n }
@@ -85,6 +94,18 @@ struct InboxDrawerView: View {
                 newBig3Text = ""
             }
             focusTarget = .capture
+        }
+        .onChange(of: pendingDelete) { _, newValue in
+            uiState.hasPendingDeleteConfirmation = newValue != nil
+        }
+        .onChange(of: uiState.cancelDeleteConfirmationTrigger) { _, _ in
+            disarmDelete()
+        }
+        .onChange(of: activeFilter) { _, _ in
+            disarmDelete()
+        }
+        .onChange(of: uiState.showArchiveView) { _, _ in
+            disarmDelete()
         }
         .onChange(of: uiState.focusCaptureTrigger) { _, _ in
             focusTarget = .capture
@@ -132,6 +153,7 @@ struct InboxDrawerView: View {
                 draggingBig3ID = nil
                 draggingInboxID = nil
                 syncedArchiveItemIDs.removeAll()
+                disarmDelete()
                 uiState.isDraggingItem = false
                 uiState.isEditingInline = false
             }
@@ -594,6 +616,7 @@ struct InboxDrawerView: View {
     private func big3ItemRow(item: Big3Item, index: Int) -> some View {
         let isHovered = hoveringBig3ID == item.id
         let isBeingDragged = draggingBig3ID == item.id
+        let isConfirmingDelete = pendingDelete == .big3(item.id)
 
         return HStack(spacing: 6) {
             Text("0\(index + 1)")
@@ -657,11 +680,13 @@ struct InboxDrawerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
+                        disarmDelete()
                         editingBig3Text = item.text
                         editingBig3ID = item.id
                         focusTarget = .editBig3(item.id)
                     }
                     .onDrag {
+                        disarmDelete()
                         draggingBig3ID = item.id
                         uiState.isDraggingItem = true
                         return NSItemProvider(object: item.id.uuidString as NSString)
@@ -671,7 +696,21 @@ struct InboxDrawerView: View {
             }
 
             if editingBig3ID != item.id {
-                if isHovered {
+                if isConfirmingDelete {
+                    inlineDeleteConfirmation(
+                        confirmLabel: t.confirmDeleteButton,
+                        onConfirm: {
+                            disarmDelete()
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                store.removeBig3(id: item.id)
+                            }
+                        },
+                        onCancel: {
+                            disarmDelete()
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+                } else if isHovered {
                     HStack(spacing: 3) {
                         if !item.isDone {
                             Button {
@@ -707,9 +746,7 @@ struct InboxDrawerView: View {
                         .help(t.unpinToInboxHelp)
 
                         Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.removeBig3(id: item.id)
-                            }
+                            armDelete(.big3(item.id))
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -745,19 +782,23 @@ struct InboxDrawerView: View {
                 .fill(
                     isBeingDragged
                         ? accentGold.opacity(0.05)
-                        : (item.isFocused && !item.isDone
-                            ? accentGold.opacity(isHovered ? 0.11 : 0.08)
-                            : Color.white.opacity(isHovered ? 0.075 : 0.045))
+                        : (isConfirmingDelete
+                            ? deleteRed.opacity(0.09)
+                            : (item.isFocused && !item.isDone
+                                ? accentGold.opacity(isHovered ? 0.11 : 0.08)
+                                : Color.white.opacity(isHovered ? 0.075 : 0.045)))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(
                             isBeingDragged
                                 ? accentGold.opacity(0.38)
-                                : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045)),
+                                : (isConfirmingDelete
+                                    ? deleteRed.opacity(0.42)
+                                    : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045))),
                             style: isBeingDragged
                                 ? StrokeStyle(lineWidth: 1.0, dash: [4, 3])
-                                : StrokeStyle(lineWidth: (item.isFocused && !item.isDone) ? 0.9 : 0.5)
+                                : StrokeStyle(lineWidth: (isConfirmingDelete || (item.isFocused && !item.isDone)) ? 0.9 : 0.5)
                         )
                 )
         )
@@ -792,14 +833,28 @@ struct InboxDrawerView: View {
                 Spacer()
 
                 if store.completedInboxTodoCount > 0 {
-                    Button(t.clearCompleted) {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            _ = store.clearCompletedInboxTodos()
+                    if pendingDelete == .clearCompleted {
+                        inlineDeleteConfirmation(
+                            confirmLabel: t.confirmClearCompleted(store.completedInboxTodoCount),
+                            onConfirm: {
+                                disarmDelete()
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    _ = store.clearCompletedInboxTodos()
+                                }
+                            },
+                            onCancel: {
+                                disarmDelete()
+                            }
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+                    } else {
+                        Button(t.clearCompleted) {
+                            armDelete(.clearCompleted)
                         }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.38))
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.38))
                 } else if !store.document.inbox.isEmpty {
                     Text(t.itemCount(store.filteredInbox(activeFilter).count))
                         .font(.system(size: 10.5))
@@ -905,6 +960,7 @@ struct InboxDrawerView: View {
         let isHovered = hoveringInboxID == item.id
         let isEditing = editingInboxID == item.id
         let isBeingDragged = draggingInboxID == item.id
+        let isConfirmingDelete = pendingDelete == .inbox(item.id)
 
         return HStack(alignment: .top, spacing: 9) {
             if item.kind == .todo {
@@ -965,11 +1021,13 @@ struct InboxDrawerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
+                        disarmDelete()
                         editingInboxText = item.text
                         editingInboxID = item.id
                         focusTarget = .editInbox(item.id)
                     }
                     .onDrag {
+                        disarmDelete()
                         draggingInboxID = item.id
                         uiState.isDraggingItem = true
                         return NSItemProvider(object: item.id.uuidString as NSString)
@@ -978,7 +1036,21 @@ struct InboxDrawerView: View {
                     }
             }
 
-            if isHovered && !isEditing {
+            if !isEditing && isConfirmingDelete {
+                inlineDeleteConfirmation(
+                    confirmLabel: t.confirmDeleteButton,
+                    onConfirm: {
+                        disarmDelete()
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            store.deleteInboxItem(item.id)
+                        }
+                    },
+                    onCancel: {
+                        disarmDelete()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+            } else if isHovered && !isEditing {
                 HStack(spacing: 3) {
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -1014,6 +1086,7 @@ struct InboxDrawerView: View {
                     }
 
                     Button {
+                        disarmDelete()
                         editingInboxText = item.text
                         editingInboxID = item.id
                         focusTarget = .editInbox(item.id)
@@ -1027,9 +1100,7 @@ struct InboxDrawerView: View {
                     .help(t.editHelp)
 
                     Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            store.deleteInboxItem(item.id)
-                        }
+                        armDelete(.inbox(item.id))
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -1053,14 +1124,16 @@ struct InboxDrawerView: View {
         .background {
             let bgOpacity: Double = isBeingDragged ? 0.04 : (isHovered || isEditing ? 0.055 : 0.0)
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(white: 1.0, opacity: bgOpacity))
+                .fill(isConfirmingDelete ? deleteRed.opacity(0.08) : Color(white: 1.0, opacity: bgOpacity))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
-                            isBeingDragged ? accentGold.opacity(0.36) : (isEditing ? Color.white.opacity(0.18) : Color.clear),
+                            isBeingDragged
+                                ? accentGold.opacity(0.36)
+                                : (isConfirmingDelete ? deleteRed.opacity(0.40) : (isEditing ? Color.white.opacity(0.18) : Color.clear)),
                             style: isBeingDragged
                                 ? StrokeStyle(lineWidth: 0.9, dash: [4, 3])
-                                : StrokeStyle(lineWidth: 0.6)
+                                : StrokeStyle(lineWidth: isConfirmingDelete ? 0.8 : 0.6)
                         )
                 )
         }
@@ -1489,6 +1562,67 @@ struct InboxDrawerView: View {
     }
 
     // MARK: - Actions & Tactile Feedback
+
+    /// Two-step inline delete confirmation positioned so Cancel occupies the original right-edge click target
+    /// (preventing accidental double-click deletions) while Confirm sits distinctly to its left in crimson.
+    private func inlineDeleteConfirmation(
+        confirmLabel: String,
+        onConfirm: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Button(action: onConfirm) {
+                Text(confirmLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.96))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(deleteRed.opacity(0.86))
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onCancel) {
+                Text(t.cancelButton)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.white.opacity(0.09))
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func armDelete(_ target: PendingDeleteTarget) {
+        pendingDeleteResetTask?.cancel()
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+            pendingDelete = target
+        }
+        pendingDeleteResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            if pendingDelete == target {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    pendingDelete = nil
+                }
+            }
+        }
+    }
+
+    private func disarmDelete() {
+        pendingDeleteResetTask?.cancel()
+        pendingDeleteResetTask = nil
+        guard pendingDelete != nil else { return }
+        withAnimation(.easeOut(duration: 0.14)) {
+            pendingDelete = nil
+        }
+    }
 
     private func submitCapture() {
         guard store.capture(captureText, forceTodo: isTodoMode) != nil else { return }

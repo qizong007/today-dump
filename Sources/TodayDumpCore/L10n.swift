@@ -183,6 +183,10 @@ public struct L10n: Sendable {
     public var copyHelp: String { pick("复制", "複製", "Copy") }
     public var editHelp: String { pick("编辑（也可双击文字）", "編輯（也可雙擊文字）", "Edit (or double-click text)") }
     public var deleteHelp: String { pick("删除", "刪除", "Delete") }
+    public var confirmDeleteButton: String { pick("确认删除", "確認刪除", "Delete") }
+    public func confirmClearCompleted(_ count: Int) -> String {
+        pick("确认清理 \(count) 项", "確認清理 \(count) 項", "Clear \(count)")
+    }
 
     // MARK: - Archive & History Detail
     public var archiveListTitle: String { pick("历史归档", "歷史歸檔", "Past Days") }
@@ -229,6 +233,7 @@ public struct L10n: Sendable {
     }
     public var msgFreshStart: String { pick("已轻装开启今天", "已輕裝開啟今天", "Fresh start for today") }
     public var msgSaved: String { pick("已保存", "已儲存", "Saved") }
+    public var msgDeleted: String { pick("已删除", "已刪除", "Deleted") }
     public var msgCopied: String { pick("已复制", "已複製", "Copied") }
     public func msgMigrated(_ moved: Int, skipped: Int) -> String {
         if skipped > 0 {

@@ -246,8 +246,11 @@ public final class DumpStore {
     }
 
     public func deleteInboxItem(_ id: UUID) {
+        let before = document.inbox.count
         document.inbox.removeAll { $0.id == id }
+        guard document.inbox.count != before else { return }
         writeActiveMarkdown()
+        showMessage(l10n.msgDeleted)
     }
 
     @discardableResult
@@ -373,14 +376,17 @@ public final class DumpStore {
     }
 
     public func removeBig3(id: UUID) {
+        let before = document.big3Items.count
         let wasFocused = document.big3Items.first(where: { $0.id == id })?.isFocused == true
         document.big3Items.removeAll { $0.id == id }
+        guard document.big3Items.count != before else { return }
         if wasFocused {
             settings.focusedBig3DateKey = nil
             settings.focusedBig3Text = nil
         }
         writeActiveMarkdown()
         onBig3DidChange?()
+        showMessage(l10n.msgDeleted)
     }
 
     /// Pins any Todo or Note from Inbox directly into Big 3 (max 3).
