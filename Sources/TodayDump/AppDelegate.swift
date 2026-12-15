@@ -11,12 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
-    private struct StatusIconSignature: Equatable {
-        let doneStates: [Bool]
-        let activeStates: [Bool]
-        let isDarkBar: Bool
+    private enum StatusDotState: Equatable {
+        case done
+        case focused
+        case pending
+        case empty
     }
-    private var lastIconSignature: StatusIconSignature?
+    private var lastIconSignature: [StatusDotState]?
     private var themeChangeObserver: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -68,31 +69,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Renders a crisp dot menu bar icon that lights up as Big 3 items are completed.
-    /// Memoized by signature so AppKit never redraws unless state or theme genuinely changes.
+    /// Renders a crisp dot menu bar icon reflecting Big 3 states:
+    /// Emerald = completed, Warm Gold = in focus, Ring = pending, Dim = empty.
+    /// Reads live NSAppearance.currentDrawing() inside drawingHandler for zero-CPU wallpaper adaptation.
     private func updateStatusItemIcon(force: Bool = false) {
         guard let button = statusItem.button else { return }
 
         let items = store.document.big3Items
         let totalDots = items.isEmpty ? 3 : items.count
-        let doneStates: [Bool] = (0..<totalDots).map { idx in
-            idx < items.count ? items[idx].isDone : false
-        }
-        let activeStates: [Bool] = (0..<totalDots).map { idx in
-            idx < items.count
+        let dotStates: [StatusDotState] = (0..<totalDots).map { idx in
+            guard idx < items.count else { return .empty }
+            let item = items[idx]
+            if item.isDone { return .done }
+            if item.isFocused { return .focused }
+            return .pending
         }
 
-        let isDarkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let signature = StatusIconSignature(
-            doneStates: doneStates,
-            activeStates: activeStates,
-            isDarkBar: isDarkBar
-        )
-
-        if !force && signature == lastIconSignature {
+        if !force && dotStates == lastIconSignature {
             return
         }
-        lastIconSignature = signature
+        lastIconSignature = dotStates
 
         let dotDiameter: CGFloat = 4.6
         let spacing: CGFloat = 3.4
@@ -102,19 +98,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let startX = (width - totalContentWidth) / 2
 
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            let isDarkBar = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let centerY = rect.midY
+
             for i in 0..<totalDots {
                 let x = startX + CGFloat(i) * (dotDiameter + spacing)
                 let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
 
-                if doneStates[i] {
+                switch dotStates[i] {
+                case .done:
                     let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
                     NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
                     NSBezierPath(ovalIn: glowRect).fill()
 
                     NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
                     NSBezierPath(ovalIn: dotRect).fill()
-                } else if activeStates[i] {
+
+                case .focused:
+                    let glowRect = dotRect.insetBy(dx: -1.2, dy: -1.2)
+                    NSColor(calibratedRed: 0.96, green: 0.76, blue: 0.42, alpha: 0.38).setFill()
+                    NSBezierPath(ovalIn: glowRect).fill()
+
+                    NSColor(calibratedRed: 0.97, green: 0.77, blue: 0.42, alpha: 1.0).setFill()
+                    NSBezierPath(ovalIn: dotRect).fill()
+
+                case .pending:
                     let ringColor = isDarkBar
                         ? NSColor.white.withAlphaComponent(0.62)
                         : NSColor.black.withAlphaComponent(0.58)
@@ -122,7 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.55, dy: 0.55))
                     path.lineWidth = 1.15
                     path.stroke()
-                } else {
+
+                case .empty:
                     let dimColor = isDarkBar
                         ? NSColor.white.withAlphaComponent(0.32)
                         : NSColor.black.withAlphaComponent(0.28)
@@ -137,7 +146,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let doneCount = store.completedBig3Count
         let total = store.activeBig3Count
-        button.toolTip = total > 0 ? "Today Dump · Big 3 (\(doneCount)/\(total))" : "Today Dump"
+        if let focused = items.first(where: { $0.isFocused && !$0.isDone }) {
+            button.toolTip = "Today Dump · \(focused.text)"
+        } else {
+            button.toolTip = total > 0 ? "Today Dump · Big 3 (\(doneCount)/\(total))" : "Today Dump"
+        }
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {

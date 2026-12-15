@@ -250,7 +250,35 @@ public final class DumpStore {
         guard !cleaned.isEmpty,
               let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
         document.big3Items[index].text = cleaned
+        if document.big3Items[index].isFocused {
+            settings.focusedBig3DateKey = document.activeDateKey
+            settings.focusedBig3Text = cleaned
+        }
         writeActiveMarkdown()
+    }
+
+    @discardableResult
+    public func toggleBig3Focus(id: UUID) -> Bool {
+        guard let targetIndex = document.big3Items.firstIndex(where: { $0.id == id }) else { return false }
+        guard !document.big3Items[targetIndex].isDone else { return false }
+
+        let willFocus = !document.big3Items[targetIndex].isFocused
+        for i in document.big3Items.indices {
+            document.big3Items[i].isFocused = (i == targetIndex) ? willFocus : false
+        }
+
+        if willFocus {
+            settings.focusedBig3DateKey = document.activeDateKey
+            settings.focusedBig3Text = document.big3Items[targetIndex].text
+            showMessage(l10n.msgFocusStarted)
+        } else {
+            settings.focusedBig3DateKey = nil
+            settings.focusedBig3Text = nil
+            showMessage(l10n.msgFocusCleared)
+        }
+
+        onBig3DidChange?()
+        return willFocus
     }
 
     @discardableResult
@@ -258,6 +286,11 @@ public final class DumpStore {
         guard let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return false }
         document.big3Items[index].isDone.toggle()
         document.big3Items[index].completedAt = document.big3Items[index].isDone ? nowProvider() : nil
+        if document.big3Items[index].isDone && document.big3Items[index].isFocused {
+            document.big3Items[index].isFocused = false
+            settings.focusedBig3DateKey = nil
+            settings.focusedBig3Text = nil
+        }
         writeActiveMarkdown()
         onBig3DidChange?()
         return document.big3Items[index].isDone
@@ -284,6 +317,10 @@ public final class DumpStore {
     public func unpinBig3ToInbox(id: UUID) {
         guard let index = document.big3Items.firstIndex(where: { $0.id == id }) else { return }
         let item = document.big3Items.remove(at: index)
+        if item.isFocused {
+            settings.focusedBig3DateKey = nil
+            settings.focusedBig3Text = nil
+        }
         let returned = InboxItem(
             kind: item.sourceKind,
             text: item.text,
@@ -298,7 +335,12 @@ public final class DumpStore {
     }
 
     public func removeBig3(id: UUID) {
+        let wasFocused = document.big3Items.first(where: { $0.id == id })?.isFocused == true
         document.big3Items.removeAll { $0.id == id }
+        if wasFocused {
+            settings.focusedBig3DateKey = nil
+            settings.focusedBig3Text = nil
+        }
         writeActiveMarkdown()
         onBig3DidChange?()
     }
@@ -602,6 +644,7 @@ public final class DumpStore {
                 timeZone: activeTimeZone
             )
             document.big3Items = parsed.big3Items
+            reapplyPersistedBig3Focus()
             document.inbox = parsed.inbox
             document.frontmatterBlock = parsed.frontmatterBlock
             document.titleLine = parsed.titleLine
@@ -651,11 +694,28 @@ public final class DumpStore {
             timeZone: activeTimeZone
         )
         document.big3Items = parsed.big3Items
+        reapplyPersistedBig3Focus()
         document.inbox = parsed.inbox
         document.frontmatterBlock = parsed.frontmatterBlock
         document.titleLine = parsed.titleLine
         document.extraTrailingContent = parsed.extraTrailingContent
         lastSyncedMarkdown = content
+    }
+
+    private func reapplyPersistedBig3Focus() {
+        guard settings.focusedBig3DateKey == document.activeDateKey,
+              let targetText = settings.focusedBig3Text, !targetText.isEmpty else {
+            return
+        }
+        var matched = false
+        for i in document.big3Items.indices {
+            if !matched && !document.big3Items[i].isDone && document.big3Items[i].text == targetText {
+                document.big3Items[i].isFocused = true
+                matched = true
+            } else {
+                document.big3Items[i].isFocused = false
+            }
+        }
     }
 
     private func refreshArchivesFromFolder() {

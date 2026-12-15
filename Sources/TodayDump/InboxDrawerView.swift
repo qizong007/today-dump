@@ -242,19 +242,27 @@ struct InboxDrawerView: View {
 
         return HStack(spacing: 4.5) {
             ForEach(0..<dotCount, id: \.self) { idx in
-                let isDone = idx < items.count ? items[idx].isDone : false
-                let isActive = idx < items.count
+                let item = idx < items.count ? items[idx] : nil
+                let isDone = item?.isDone == true
+                let isFocused = (item?.isFocused == true) && !isDone
+                let isActive = item != nil
 
                 Circle()
                     .fill(
                         isDone
                             ? doneGreen
-                            : (isActive ? Color.white.opacity(0.28) : Color.white.opacity(0.14))
+                            : (isFocused ? accentGold : (isActive ? Color.white.opacity(0.28) : Color.white.opacity(0.14)))
                     )
                     .frame(width: 5.5, height: 5.5)
-                    .shadow(color: isDone ? doneGreen.opacity(0.75) : .clear, radius: 3.5)
-                    .scaleEffect(isDone ? 1.08 : 1.0)
+                    .shadow(
+                        color: isDone
+                            ? doneGreen.opacity(0.75)
+                            : (isFocused ? accentGold.opacity(0.8) : .clear),
+                        radius: 3.5
+                    )
+                    .scaleEffect((isDone || isFocused) ? 1.1 : 1.0)
                     .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isDone)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isFocused)
             }
         }
     }
@@ -628,48 +636,89 @@ struct InboxDrawerView: View {
                     }
             }
 
-            if isHovered && editingBig3ID != item.id {
-                HStack(spacing: 3) {
-                    Button {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-                            store.unpinBig3ToInbox(id: item.id)
+            if editingBig3ID != item.id {
+                if isHovered {
+                    HStack(spacing: 3) {
+                        if !item.isDone {
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                                    _ = store.toggleBig3Focus(id: item.id)
+                                }
+                            } label: {
+                                Image(systemName: item.isFocused ? "sun.max.fill" : "scope")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(item.isFocused ? accentGold : Color.white.opacity(0.58))
+                                    .frame(width: 22, height: 20)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(item.isFocused ? accentGold.opacity(0.18) : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(item.isFocused ? t.cancelFocusHelp : t.focusOnItemHelp)
                         }
-                    } label: {
-                        Image(systemName: "pin.slash")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                            .frame(width: 22, height: 20)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .help(t.unpinToInboxHelp)
 
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            store.removeBig3(id: item.id)
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                store.unpinBig3ToInbox(id: item.id)
+                            }
+                        } label: {
+                            Image(systemName: "pin.slash")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.white.opacity(0.55))
+                                .frame(width: 22, height: 20)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
                         }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.42))
-                            .frame(width: 20, height: 20)
+                        .buttonStyle(.plain)
+                        .help(t.unpinToInboxHelp)
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                store.removeBig3(id: item.id)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.42))
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .help(t.removeHelp)
                     }
-                    .buttonStyle(.plain)
-                    .help(t.removeHelp)
+                    .transition(.opacity)
+                } else if item.isFocused && !item.isDone {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(accentGold)
+                            .frame(width: 5.5, height: 5.5)
+                            .shadow(color: accentGold.opacity(0.85), radius: 3.5)
+                        Text(t.inFocusBadge)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(accentGold.opacity(0.92))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(accentGold.opacity(0.12)))
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(isHovered ? 0.075 : 0.045))
+                .fill(
+                    item.isFocused && !item.isDone
+                        ? accentGold.opacity(isHovered ? 0.11 : 0.08)
+                        : Color.white.opacity(isHovered ? 0.075 : 0.045)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(
-                            isBeingDragged ? accentGold.opacity(0.45) : Color.white.opacity(isHovered ? 0.10 : 0.045),
-                            lineWidth: isBeingDragged ? 1.0 : 0.5
+                            isBeingDragged
+                                ? accentGold.opacity(0.55)
+                                : (item.isFocused && !item.isDone ? accentGold.opacity(0.38) : Color.white.opacity(isHovered ? 0.10 : 0.045)),
+                            lineWidth: (isBeingDragged || (item.isFocused && !item.isDone)) ? 0.9 : 0.5
                         )
                 )
         )

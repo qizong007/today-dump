@@ -152,6 +152,11 @@ public struct L10n: Sendable {
     }
     public var unpinToInboxHelp: String { pick("取消置顶，退回 Inbox", "取消置頂，退回 Inbox", "Unpin back to Inbox") }
     public var removeHelp: String { pick("移除", "移除", "Remove") }
+    public var focusOnItemHelp: String { pick("设为当前专注（亮暖金灯）", "設為目前專注（亮暖金燈）", "Focus on this item (amber light)") }
+    public var cancelFocusHelp: String { pick("取消专注", "取消專注", "Clear focus") }
+    public var inFocusBadge: String { pick("专注中", "專注中", "Focusing") }
+    public var msgFocusStarted: String { pick("已进入专注，亮起暖金灯", "已進入專注，亮起暖金燈", "Focusing — amber light on") }
+    public var msgFocusCleared: String { pick("已退出专注", "已退出專注", "Focus cleared") }
 
     // MARK: - Capture & Inbox
     public var modeTodo: String { "Todo" }

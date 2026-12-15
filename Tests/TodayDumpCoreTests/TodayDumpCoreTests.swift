@@ -405,4 +405,42 @@ struct DumpStoreTests {
         // Original past day file remains untouched
         #expect(try String(contentsOf: pastURL, encoding: .utf8) == pastMD)
     }
+
+    @Test("Big 3 Warm Gold focus is exclusive, persists cleanly, and clears on completion")
+    func big3FocusExclusiveState() throws {
+        let (settingsDir, notesDir) = try makeTempPair()
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let today = utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 0))!
+
+        let settings = AppSettings(timeZoneIdentifier: "UTC", storagePath: notesDir.path)
+        let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: settings, nowProvider: { today })
+        store.addBig3(text: "打磨拟物图标")
+        store.addBig3(text: "写发布文档")
+
+        let firstID = store.document.big3Items[0].id
+        let secondID = store.document.big3Items[1].id
+
+        // Focusing first lights it up
+        #expect(store.toggleBig3Focus(id: firstID) == true)
+        #expect(store.document.big3Items[0].isFocused == true)
+        #expect(store.document.big3Items[1].isFocused == false)
+
+        // Focusing second automatically moves focus exclusively to second
+        #expect(store.toggleBig3Focus(id: secondID) == true)
+        #expect(store.document.big3Items[0].isFocused == false)
+        #expect(store.document.big3Items[1].isFocused == true)
+
+        // Reloading from disk preserves focus cleanly without polluting Markdown
+        store.reloadFromDisk(force: true)
+        #expect(store.document.big3Items[1].isFocused == true)
+
+        // Completing focused item turns off amber focus and turns on green completion
+        let currentSecondID = store.document.big3Items[1].id
+        #expect(store.toggleBig3(id: currentSecondID) == true)
+        #expect(store.document.big3Items[1].isDone == true)
+        #expect(store.document.big3Items[1].isFocused == false)
+    }
 }

@@ -23,6 +23,7 @@ public struct Big3Item: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public var text: String
     public var isDone: Bool
+    public var isFocused: Bool
     public var sourceKind: InboxKind
     public var createdAt: Date
     public var completedAt: Date?
@@ -31,6 +32,7 @@ public struct Big3Item: Identifiable, Codable, Equatable, Sendable {
         id: UUID = UUID(),
         text: String,
         isDone: Bool = false,
+        isFocused: Bool = false,
         sourceKind: InboxKind = .todo,
         createdAt: Date = Date(),
         completedAt: Date? = nil
@@ -38,6 +40,7 @@ public struct Big3Item: Identifiable, Codable, Equatable, Sendable {
         self.id = id
         self.text = text
         self.isDone = isDone
+        self.isFocused = isDone ? false : isFocused
         self.sourceKind = sourceKind
         self.createdAt = createdAt
         self.completedAt = completedAt
@@ -192,6 +195,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var storagePath: String
     /// Prevents repeating the morning whisper after the user handles it for a given date.
     public var handledCarryoverDateKey: String?
+    /// Stores the currently focused Big 3 item's date & text quietly without adding noise to Markdown files.
+    public var focusedBig3DateKey: String?
+    public var focusedBig3Text: String?
 
     public var resolvedTimeZone: TimeZone {
         if let id = timeZoneIdentifier, !id.isEmpty, let tz = TimeZone(identifier: id) {
@@ -222,7 +228,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         showAmbientDots: Bool = true,
         playSubtleSound: Bool = true,
         storagePath: String = AppSettings.defaultDocumentsFolderPath(),
-        handledCarryoverDateKey: String? = nil
+        handledCarryoverDateKey: String? = nil,
+        focusedBig3DateKey: String? = nil,
+        focusedBig3Text: String? = nil
     ) {
         self.triggerMode = triggerMode
         self.hotKeyPreset = hotKeyPreset
@@ -234,12 +242,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.playSubtleSound = playSubtleSound
         self.storagePath = storagePath
         self.handledCarryoverDateKey = handledCarryoverDateKey
+        self.focusedBig3DateKey = focusedBig3DateKey
+        self.focusedBig3Text = focusedBig3Text
     }
 
     private enum CodingKeys: String, CodingKey {
         case triggerMode, hotKeyPreset, language, timeZoneIdentifier, hoverDwellMilliseconds
         case midnightResetEnabled, showAmbientDots, playSubtleSound
-        case storagePath, handledCarryoverDateKey
+        case storagePath, handledCarryoverDateKey, focusedBig3DateKey, focusedBig3Text
     }
 
     public init(from decoder: Decoder) throws {
@@ -259,6 +269,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             storagePath = rawPath
         }
         handledCarryoverDateKey = try c.decodeIfPresent(String.self, forKey: .handledCarryoverDateKey)
+        focusedBig3DateKey = try c.decodeIfPresent(String.self, forKey: .focusedBig3DateKey)
+        focusedBig3Text = try c.decodeIfPresent(String.self, forKey: .focusedBig3Text)
     }
 }
 
