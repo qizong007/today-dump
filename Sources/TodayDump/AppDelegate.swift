@@ -131,10 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showStatusMenu() {
+        let t = store.l10n
         let menu = NSMenu()
 
         let toggleItem = NSMenuItem(
-            title: "展开 / 收起 Today Dump  (\(store.settings.hotKeyPreset.displayTitle))",
+            title: t.menuToggleTitle(store.settings.hotKeyPreset.displayTitle),
             action: #selector(menuToggleDrawer),
             keyEquivalent: ""
         )
@@ -142,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
 
         let settingsItem = NSMenuItem(
-            title: "偏好设置…",
+            title: t.menuSettings,
             action: #selector(menuOpenSettings),
             keyEquivalent: ","
         )
@@ -150,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(settingsItem)
 
         let openFolderItem = NSMenuItem(
-            title: "在 Finder 中打开 Markdown 文件",
+            title: t.menuRevealMarkdown,
             action: #selector(menuRevealMarkdown),
             keyEquivalent: ""
         )
@@ -160,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "退出 Today Dump",
+            title: t.menuQuit,
             action: #selector(menuQuit),
             keyEquivalent: "q"
         )
@@ -195,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openSettingsWindow() {
         if let existing = settingsWindow {
+            existing.title = store.l10n.settingsWindowTitle
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -207,16 +209,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onTriggerModeChanged: { [weak self] in
                 self?.panelController.refreshVisibilityAndPosition(animated: false)
+            },
+            onLanguageChanged: { [weak self] in
+                guard let self else { return }
+                self.settingsWindow?.title = self.store.l10n.settingsWindowTitle
             }
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 278),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 312),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Today Dump 偏好设置"
+        window.title = store.l10n.settingsWindowTitle
         window.center()
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: settingsView)

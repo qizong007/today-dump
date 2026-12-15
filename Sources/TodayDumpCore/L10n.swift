@@ -1,0 +1,244 @@
+import Foundation
+
+public enum AppLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
+    case system
+    case zhHans
+    case zhHant
+    case en
+
+    public var id: String { rawValue }
+
+    public var resolved: ResolvedLanguage {
+        switch self {
+        case .zhHans:
+            return .zhHans
+        case .zhHant:
+            return .zhHant
+        case .en:
+            return .en
+        case .system:
+            return Self.detectSystemLanguage()
+        }
+    }
+
+    public static func detectSystemLanguage(preferredLanguages: [String] = Locale.preferredLanguages) -> ResolvedLanguage {
+        guard let first = preferredLanguages.first?.lowercased() else {
+            return .en
+        }
+        if first.hasPrefix("zh") {
+            if first.contains("hant") || first.contains("tw") || first.contains("hk") || first.contains("mo") {
+                return .zhHant
+            }
+            return .zhHans
+        }
+        return .en
+    }
+}
+
+public enum ResolvedLanguage: String, Sendable, Equatable {
+    case zhHans
+    case zhHant
+    case en
+}
+
+public struct L10n: Sendable {
+    public let lang: ResolvedLanguage
+
+    public init(_ setting: AppLanguage) {
+        self.lang = setting.resolved
+    }
+
+    public init(resolved: ResolvedLanguage) {
+        self.lang = resolved
+    }
+
+    private func pick(_ hans: String, _ hant: String, _ en: String) -> String {
+        switch lang {
+        case .zhHans: return hans
+        case .zhHant: return hant
+        case .en: return en
+        }
+    }
+
+    // MARK: - Language Picker Labels
+    public func languageOptionTitle(_ option: AppLanguage) -> String {
+        switch option {
+        case .system: return pick("跟随系统", "跟隨系統", "System")
+        case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
+        case .en: return "English"
+        }
+    }
+
+    // MARK: - Trigger Modes
+    public func triggerModeTitle(_ mode: TriggerMode) -> String {
+        switch mode {
+        case .hoverAndShortcut: return pick("悬停 + 快捷键", "懸停 + 快捷鍵", "Hover + Shortcut")
+        case .clickAndShortcut: return pick("点击 + 快捷键", "點擊 + 快捷鍵", "Click + Shortcut")
+        case .menuBarAndShortcut: return pick("仅菜单栏 + 快捷键", "僅選單列 + 快捷鍵", "Menu Bar + Shortcut")
+        }
+    }
+
+    // MARK: - Filters
+    public func filterLabel(_ filter: InboxFilter) -> String {
+        switch filter {
+        case .all: return pick("全部", "全部", "All")
+        case .todo: return pick("待办", "待辦", "Tasks")
+        case .note: return pick("闪念", "閃念", "Notes")
+        }
+    }
+
+    // MARK: - Date Header
+    public func headerDate(for date: Date) -> String {
+        let formatter = DateFormatter()
+        switch lang {
+        case .zhHans:
+            formatter.locale = Locale(identifier: "zh_Hans_CN")
+            formatter.dateFormat = "M月d日 · EEE"
+        case .zhHant:
+            formatter.locale = Locale(identifier: "zh_Hant_TW")
+            formatter.dateFormat = "M月d日 · EEE"
+        case .en:
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE · MMM d"
+        }
+        return formatter.string(from: date)
+    }
+
+    // MARK: - Drawer Header & Tooltips
+    public var backToToday: String { pick("返回 Today", "返回 Today", "Back to Today") }
+    public var openArchiveHelp: String { pick("查看历史归档", "查看歷史歸檔", "View past days") }
+    public var pinHelp: String { pick("固定展开", "固定展開", "Keep open") }
+    public var unpinHelp: String { pick("取消固定", "取消固定", "Unpin drawer") }
+    public var settingsHelp: String { pick("偏好设置 (⌘,)", "偏好設定 (⌘,)", "Settings (⌘,)") }
+
+    // MARK: - Morning Whisper
+    public func morningUnfinished(_ count: Int) -> String {
+        pick("昨天留有 \(count) 项未完成", "昨天留有 \(count) 項未完成", "\(count) unfinished from yesterday")
+    }
+    public var carryOver: String { pick("结转今日", "結轉今日", "Carry over") }
+    public var clearWhisper: String { pick("清空", "清空", "Clear") }
+
+    // MARK: - Big 3
+    public func useYesterdayBig3(_ count: Int) -> String {
+        pick("沿用昨天 (\(count))", "沿用昨天 (\(count))", "Reuse yesterday (\(count))")
+    }
+    public var useYesterdayHelp: String { pick("用上一天的 Big 3 填充今天", "用上一天的 Big 3 填充今天", "Fill from yesterday's Big 3") }
+    public var addBig3Help: String { pick("新增一项 Big 3（最多 3 项）", "新增一項 Big 3（最多 3 項）", "Add a Big 3 item (max 3)") }
+    public var big3StarterPlaceholder: String {
+        pick("定下今天最重要的事…（也可从下方 Pin 上来）", "定下今天最重要的事…（也可從下方 Pin 上來）", "Set your #1 focus… (or pin any item below)")
+    }
+    public var big3AddPlaceholder: String {
+        pick("再加一项重点…（回车添加，Esc 取消）", "再加一項重點…（Enter 新增，Esc 取消）", "Add another focus… (Return to save, Esc to cancel)")
+    }
+    public var unpinToInboxHelp: String { pick("取消置顶，退回 Inbox", "取消置頂，退回 Inbox", "Unpin back to Inbox") }
+    public var removeHelp: String { pick("移除", "移除", "Remove") }
+
+    // MARK: - Capture & Inbox
+    public var modeTodo: String { "Todo" }
+    public var modeNote: String { "Note" }
+    public var toggleModeHelp: String { pick("按 Tab 切换 Todo / Note", "按 Tab 切換 Todo / Note", "Press Tab to switch Todo / Note") }
+    public var captureTodoPlaceholder: String {
+        pick("记一条待办… 按 Tab 切闪念", "記一條待辦… 按 Tab 切閃念", "Add a task… Tab for note")
+    }
+    public var captureNotePlaceholder: String {
+        pick("记一条闪念… 按 Tab 切待办", "記一條閃念… 按 Tab 切待辦", "Jot a thought… Tab for task")
+    }
+    public var clearCompleted: String { pick("清理已完成", "清理已完成", "Clear done") }
+    public func itemCount(_ count: Int) -> String {
+        pick("\(count) 项", "\(count) 項", count == 1 ? "1 item" : "\(count) items")
+    }
+    public var emptyInboxHint: String {
+        pick("大脑已清空。直接打字回车落袋，Tab 切换类型。", "大腦已清空。直接打字 Enter 落袋，Tab 切換類型。", "Mind clear. Type and press Return — Tab switches mode.")
+    }
+    public var emptyFilterHint: String {
+        pick("当前筛选下为空", "目前篩選下為空", "Nothing here")
+    }
+    public var pinToBig3Help: String { pick("Pin 到 Big 3", "Pin 到 Big 3", "Pin to Big 3") }
+    public var toTodoAction: String { pick("转 Todo", "轉 Todo", "To Task") }
+    public var copyHelp: String { pick("复制", "複製", "Copy") }
+    public var deleteHelp: String { pick("删除", "刪除", "Delete") }
+
+    // MARK: - Archive
+    public var noArchiveTitle: String { pick("尚无历史归档", "尚無歷史歸檔", "No past days yet") }
+    public var noArchiveDetail: String {
+        pick("按日保存的 YYYY-MM-DD.md 会自动汇总在这里。", "按日儲存的 YYYY-MM-DD.md 會自動彙總在這裡。", "Daily YYYY-MM-DD.md files will appear here automatically.")
+    }
+
+    // MARK: - Footer & Sync Status
+    public var externalSynced: String { pick("已同步外部改动", "已同步外部更動", "Synced external edit") }
+    public var syncFailed: String { pick("读写失败", "讀寫失敗", "Sync error") }
+    public func detectedVaultHelp(_ name: String) -> String {
+        pick("已自动识别 Vault：\(name)", "已自動識別 Vault：\(name)", "Detected Vault: \(name)")
+    }
+    public func activeFileHelp(_ path: String) -> String {
+        pick("当前 Markdown 文件：\(path)", "目前 Markdown 檔案：\(path)", "Active Markdown file: \(path)")
+    }
+
+    // MARK: - Toast Messages
+    public var msgConvertedToTodo: String { pick("已转为待办", "已轉為待辦", "Converted to task") }
+    public var msgConvertedToNote: String { pick("已转为闪念", "已轉為閃念", "Converted to note") }
+    public func msgClearedCompleted(_ count: Int) -> String {
+        pick("已清理 \(count) 项已完成", "已清理 \(count) 項已完成", "Cleared \(count) completed")
+    }
+    public var msgBig3Full: String {
+        pick("Big 3 最多 3 项，请先完成或退回一项", "Big 3 最多 3 項，請先完成或退回一項", "Big 3 is full (max 3)")
+    }
+    public var msgUnpinned: String { pick("已退回 Inbox", "已退回 Inbox", "Moved back to Inbox") }
+    public func msgPinnedToBig3(_ position: Int) -> String {
+        pick("已 Pin 到 Big 3 · 0\(position)", "已 Pin 到 Big 3 · 0\(position)", "Pinned to Big 3 · 0\(position)")
+    }
+    public func msgReusedYesterday(_ count: Int) -> String {
+        pick("已沿用昨天的 \(count) 项 Big 3", "已沿用昨天的 \(count) 項 Big 3", "Reused \(count) from yesterday")
+    }
+    public func msgCarriedOver(_ count: Int) -> String {
+        pick("已结转 \(count) 项到今日", "已結轉 \(count) 項到今日", "Carried over \(count) items")
+    }
+    public var msgFreshStart: String { pick("已轻装开启今天", "已輕裝開啟今天", "Fresh start for today") }
+    public var msgCopied: String { pick("已复制", "已複製", "Copied") }
+    public func msgMigrated(_ moved: Int, skipped: Int) -> String {
+        if skipped > 0 {
+            return pick(
+                "已迁移 \(moved) 份笔记（跳过 \(skipped) 份同名文件）",
+                "已遷移 \(moved) 份筆記（略過 \(skipped) 份同名檔案）",
+                "Moved \(moved) notes (\(skipped) kept as existing)"
+            )
+        }
+        return pick("已将 \(moved) 份笔记迁移到新目录", "已將 \(moved) 份筆記遷移到新資料夾", "Moved \(moved) notes to new folder")
+    }
+
+    // MARK: - Settings & Menu Bar
+    public var settingsWindowTitle: String { pick("Today Dump 偏好设置", "Today Dump 偏好設定", "Today Dump Settings") }
+    public var sectionStorage: String { pick("Markdown 存储", "Markdown 儲存", "Markdown Storage") }
+    public var sectionGeneral: String { pick("通用", "一般", "General") }
+    public var chooseFolder: String { pick("选择文件夹…", "選擇資料夾…", "Choose Folder…") }
+    public var linkSingleFile: String { pick("关联单个 .md…", "關聯單一 .md…", "Link .md File…") }
+    public var resetDefault: String { pick("恢复默认", "恢復預設", "Reset") }
+    public var revealInFinderHelp: String { pick("在 Finder 中显示", "在 Finder 中顯示", "Reveal in Finder") }
+    public var triggerModeLabel: String { pick("唤出方式", "喚出方式", "Trigger") }
+    public var hotKeyLabel: String { pick("全局快捷键", "全域快捷鍵", "Shortcut") }
+    public var languageLabel: String { pick("语言", "語言", "Language") }
+    public var launchAtLoginLabel: String { pick("登录时自动启动", "登入時自動啟動", "Launch at Login") }
+
+    public var chooseFolderTitle: String { pick("选择 Markdown 文件夹", "選擇 Markdown 資料夾", "Choose Markdown Folder") }
+    public var choosePrompt: String { pick("选择", "選擇", "Choose") }
+    public var linkFileTitle: String { pick("选择要关联的 Markdown 文件", "選擇要關聯的 Markdown 檔案", "Link Markdown File") }
+    public var linkPrompt: String { pick("关联", "關聯", "Link") }
+
+    public func migrateAlertTitle(_ count: Int) -> String {
+        pick("是否将现有 \(count) 份笔记一并带到新目录？", "是否將現有 \(count) 份筆記一併帶到新資料夾？", "Move \(count) existing notes to the new folder?")
+    }
+    public var migrateAlertBody: String {
+        pick("目标目录已有同名文件时会自动保留，不会被覆盖。", "目標資料夾已有同名檔案時會自動保留，不會覆蓋。", "Existing files with the same name in the destination will be kept untouched.")
+    }
+    public var migrateConfirmButton: String { pick("一并迁移", "一併遷移", "Move & Switch") }
+    public var switchOnlyButton: String { pick("仅切换目录", "僅切換資料夾", "Switch Only") }
+    public var cancelButton: String { pick("取消", "取消", "Cancel") }
+
+    public func menuToggleTitle(_ shortcut: String) -> String {
+        pick("展开 / 收起 Today Dump  (\(shortcut))", "展開 / 收起 Today Dump  (\(shortcut))", "Toggle Today Dump  (\(shortcut))")
+    }
+    public var menuSettings: String { pick("偏好设置…", "偏好設定…", "Settings…") }
+    public var menuRevealMarkdown: String { pick("在 Finder 中打开 Markdown 文件", "在 Finder 中打開 Markdown 檔案", "Reveal Markdown in Finder") }
+    public var menuQuit: String { pick("退出 Today Dump", "結束 Today Dump", "Quit Today Dump") }
+}

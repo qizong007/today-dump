@@ -2,6 +2,33 @@ import Foundation
 import Testing
 @testable import TodayDumpCore
 
+@Suite("Localization (L10n)")
+struct LocalizationTests {
+    @Test("Detects Simplified Chinese, Traditional Chinese, and English cleanly")
+    func detectsSystemLanguages() {
+        #expect(AppLanguage.detectSystemLanguage(preferredLanguages: ["zh-Hans-CN"]) == .zhHans)
+        #expect(AppLanguage.detectSystemLanguage(preferredLanguages: ["zh-Hant-TW"]) == .zhHant)
+        #expect(AppLanguage.detectSystemLanguage(preferredLanguages: ["zh-HK"]) == .zhHant)
+        #expect(AppLanguage.detectSystemLanguage(preferredLanguages: ["en-US"]) == .en)
+        #expect(AppLanguage.detectSystemLanguage(preferredLanguages: ["ja-JP"]) == .en)
+    }
+
+    @Test("Provides distinct localized copy while preserving Today brand mark")
+    func preservesTodayBrand() {
+        let hans = L10n(.zhHans)
+        let hant = L10n(.zhHant)
+        let en = L10n(.en)
+
+        #expect(hans.backToToday.contains("Today"))
+        #expect(hant.backToToday.contains("Today"))
+        #expect(en.backToToday.contains("Today"))
+
+        #expect(hans.sectionGeneral == "通用")
+        #expect(hant.sectionGeneral == "一般")
+        #expect(en.sectionGeneral == "General")
+    }
+}
+
 @Suite("CaptureParser")
 struct CaptureParserTests {
     @Test("Plain text becomes a Quick Note when forceTodo is false")

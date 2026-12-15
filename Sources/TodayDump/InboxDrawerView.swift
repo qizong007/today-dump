@@ -38,11 +38,19 @@ struct InboxDrawerView: View {
     private let doneGreen = Color(red: 0.20, green: 0.83, blue: 0.60)
     private let obsidianBlack = Color(red: 0.02, green: 0.02, blue: 0.025)
 
+    private var t: L10n { store.l10n }
+
     private var effectiveTodoMode: Bool {
         if !isTodoMode && CaptureParser.detectsTodoPrefix(captureText) {
             return true
         }
         return isTodoMode
+    }
+
+    private var shouldShowFilterBar: Bool {
+        let hasTodo = store.document.inbox.contains(where: { $0.kind == .todo })
+        let hasNote = store.document.inbox.contains(where: { $0.kind == .note })
+        return (hasTodo && hasNote) || store.completedInboxTodoCount > 0 || store.document.inbox.count >= 4
     }
 
     var body: some View {
@@ -53,6 +61,20 @@ struct InboxDrawerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: captureText) { _, newValue in
             uiState.hasActiveDraftText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        .onChange(of: isAddingBig3Inline) { _, _ in
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil
+        }
+        .onChange(of: editingBig3ID) { _, _ in
+            uiState.isEditingInline = isAddingBig3Inline || editingBig3ID != nil
+        }
+        .onChange(of: uiState.cancelInlineEditTrigger) { _, _ in
+            withAnimation(.easeOut(duration: 0.14)) {
+                isAddingBig3Inline = false
+                editingBig3ID = nil
+                newBig3Text = ""
+            }
+            focusTarget = .capture
         }
         .onChange(of: uiState.focusCaptureTrigger) { _, _ in
             focusTarget = .capture
@@ -80,11 +102,12 @@ struct InboxDrawerView: View {
                 isAddingBig3Inline = false
                 draggingBig3ID = nil
                 uiState.isDraggingItem = false
+                uiState.isEditingInline = false
             }
         }
     }
 
-    // MARK: - Unified Fluid Morphing Obsidian Shell (Zero View-Swap Flash)
+    // MARK: - Unified Fluid Morphing Obsidian Shell
 
     private var morphingShell: some View {
         let topEarRadius: CGFloat = uiState.isExpanded ? earWidth : 10
@@ -95,7 +118,6 @@ struct InboxDrawerView: View {
         let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : uiState.compactWidth
 
         return VStack(spacing: 0) {
-            // Top bar: strictly constrained to targetWidth so hidden expanded header NEVER stretches collapsed strip!
             Group {
                 if uiState.isExpanded {
                     bezelHeader
@@ -108,7 +130,6 @@ struct InboxDrawerView: View {
             }
             .frame(width: targetWidth, height: max(uiState.compactHeight, uiState.isExpanded ? 34 : uiState.compactHeight))
 
-            // Smoothly unfolding drawer body (remains inside the same clipped silhouette)
             if uiState.isExpanded {
                 VStack(spacing: 0) {
                     if uiState.showArchiveView {
@@ -166,7 +187,7 @@ struct InboxDrawerView: View {
                             .fill(Color(red: 0.12, green: 0.13, blue: 0.16))
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
                     )
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 30)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
@@ -180,14 +201,13 @@ struct InboxDrawerView: View {
         .animation(.spring(response: 0.26, dampingFraction: 0.88), value: uiState.showArchiveView)
     }
 
-    // MARK: - Collapsed Ambient Top Strip
+    // MARK: - Collapsed Ambient Top Strip ("Today" stays fixed across all languages)
 
     private func collapsedTopStrip(earInset: CGFloat) -> some View {
         let safeHorizontalPadding = earInset + 12
 
         return HStack(spacing: 0) {
             if uiState.hasCameraHousing {
-                // Built-in MacBook display: left ear stays quiet, physical camera sits in center, 3 dots sit in right ear
                 HStack(spacing: 5) {
                     if uiState.isHoveringTrigger {
                         Circle()
@@ -206,7 +226,6 @@ struct InboxDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                // External display without camera housing: crisp compact island with label on left & dots on right
                 Text("Today")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.62))
@@ -221,7 +240,6 @@ struct InboxDrawerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Lights up dot-by-dot as Big 3 items are completed.
     private var ambientBig3Dots: some View {
         let items = store.document.big3Items
         let dotCount = items.isEmpty ? 3 : items.count
@@ -245,7 +263,7 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - Top Bezel Header
+    // MARK: - Top Bezel Header (Camera-Safe: Left Date + Right Pin & Settings only)
 
     private var bezelHeader: some View {
         HStack(spacing: 8) {
@@ -258,9 +276,10 @@ struct InboxDrawerView: View {
                     Image(systemName: uiState.showArchiveView ? "chevron.left" : "calendar")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(uiState.showArchiveView ? accentGold : Color.white.opacity(0.45))
-                    Text(uiState.showArchiveView ? "返回今日" : DateKeyFormatter.shortHeaderDate(for: Date()))
+                    Text(uiState.showArchiveView ? t.backToToday : t.headerDate(for: Date()))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -270,48 +289,34 @@ struct InboxDrawerView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(uiState.showArchiveView ? "返回今日 Inbox" : "查看每日归档")
+            .help(uiState.showArchiveView ? t.backToToday : t.openArchiveHelp)
 
             Spacer()
 
-            HStack(spacing: 10) {
-                ambientBig3Dots
-
+            HStack(spacing: 6) {
                 Button {
                     uiState.isPinned.toggle()
                 } label: {
                     Image(systemName: uiState.isPinned ? "pin.fill" : "pin")
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(uiState.isPinned ? accentGold : Color.white.opacity(0.36))
-                        .frame(width: 22, height: 22)
+                        .foregroundStyle(uiState.isPinned ? accentGold : Color.white.opacity(0.38))
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(uiState.isPinned ? "取消固定（移出自动收起）" : "固定展开")
+                .help(uiState.isPinned ? t.unpinHelp : t.pinHelp)
 
                 Button {
                     onOpenSettings()
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.36))
-                        .frame(width: 22, height: 22)
+                        .foregroundStyle(Color.white.opacity(0.38))
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("偏好设置 (⌘,)")
-
-                Button {
-                    onRequestCollapse()
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.36))
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("收起 (Esc)")
+                .help(t.settingsHelp)
             }
         }
         .padding(.horizontal, 16)
@@ -341,7 +346,7 @@ struct InboxDrawerView: View {
             inboxSection
                 .padding(.horizontal, 16)
                 .padding(.top, 11)
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
         }
     }
 
@@ -353,13 +358,13 @@ struct InboxDrawerView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(accentGold.opacity(0.85))
 
-            Text("昨天留有 \(carryover.totalCount) 项未完成")
+            Text(t.morningUnfinished(carryover.totalCount))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.76))
 
             Spacer()
 
-            Button("结转今日") {
+            Button(t.carryOver) {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                     store.acceptMorningCarryover()
                 }
@@ -371,7 +376,7 @@ struct InboxDrawerView: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(accentGold.opacity(0.14)))
 
-            Button("清空") {
+            Button(t.clearWhisper) {
                 withAnimation(.easeOut(duration: 0.2)) {
                     store.dismissMorningCarryover()
                 }
@@ -394,7 +399,7 @@ struct InboxDrawerView: View {
         )
     }
 
-    // MARK: - Section 1: Big 3 Crown (1...3 Dynamic, Draggable, No Empty Slots)
+    // MARK: - Section 1: Big 3 Crown
 
     private var big3Section: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -422,7 +427,7 @@ struct InboxDrawerView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.uturn.backward")
                                 .font(.system(size: 9, weight: .semibold))
-                            Text("沿用昨天 (\(store.previousDayBig3Candidates.count))")
+                            Text(t.useYesterdayBig3(store.previousDayBig3Candidates.count))
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .foregroundStyle(accentGold.opacity(0.92))
@@ -431,7 +436,7 @@ struct InboxDrawerView: View {
                         .background(Capsule().fill(accentGold.opacity(0.13)))
                     }
                     .buttonStyle(.plain)
-                    .help("用上一天的 Big 3 填充今天")
+                    .help(t.useYesterdayHelp)
                 }
 
                 if !store.document.big3Items.isEmpty && store.canAddBig3 {
@@ -450,13 +455,12 @@ struct InboxDrawerView: View {
                             .background(Circle().fill(Color.white.opacity(0.06)))
                     }
                     .buttonStyle(.plain)
-                    .help("新增一项 Big 3（最多 3 项，也可直接从下方 Pin 上来）")
+                    .help(t.addBig3Help)
                 }
             }
 
             if store.document.big3Items.isEmpty {
-                // Single calm starter input — never 3 empty boxes begging to be filled
-                big3QuickAddRow(placeholder: "定下今天最重要的事…（也可从下方 Pin 任意待办或闪念）")
+                big3QuickAddRow(placeholder: t.big3StarterPlaceholder)
             } else {
                 VStack(spacing: 5) {
                     ForEach(Array(store.document.big3Items.enumerated()), id: \.element.id) { index, item in
@@ -485,7 +489,7 @@ struct InboxDrawerView: View {
                     }
 
                     if isAddingBig3Inline && store.canAddBig3 {
-                        big3QuickAddRow(placeholder: "再加一项今日重点…（回车添加，最多 3 项）")
+                        big3QuickAddRow(placeholder: t.big3AddPlaceholder)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
@@ -537,7 +541,6 @@ struct InboxDrawerView: View {
         let isBeingDragged = draggingBig3ID == item.id
 
         return HStack(spacing: 8) {
-            // Subtle drag handle + priority index
             ZStack {
                 if isHovered && store.activeBig3Count > 1 {
                     Image(systemName: "line.3.horizontal")
@@ -614,7 +617,7 @@ struct InboxDrawerView: View {
                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
-                    .help("取消置顶，退回 Inbox")
+                    .help(t.unpinToInboxHelp)
 
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
@@ -627,7 +630,7 @@ struct InboxDrawerView: View {
                             .frame(width: 20, height: 20)
                     }
                     .buttonStyle(.plain)
-                    .help("移除")
+                    .help(t.removeHelp)
                 }
                 .transition(.opacity)
             }
@@ -651,7 +654,7 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - Section 2: Unified Inbox (Default Todo, Tab to Toggle)
+    // MARK: - Section 2: Unified Inbox
 
     private var inboxSection: some View {
         VStack(spacing: 9) {
@@ -662,7 +665,7 @@ struct InboxDrawerView: View {
                     }
                     focusTarget = .capture
                 } label: {
-                    Text(effectiveTodoMode ? "Todo" : "Note")
+                    Text(effectiveTodoMode ? t.modeTodo : t.modeNote)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(effectiveTodoMode ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.62))
                         .padding(.horizontal, 7)
@@ -673,12 +676,12 @@ struct InboxDrawerView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("按 Tab 切换 Todo / Note")
+                .help(t.toggleModeHelp)
 
                 TextField(
                     "",
                     text: $captureText,
-                    prompt: Text(effectiveTodoMode ? "记一条待办… 按 Tab 切闪念，回车落袋" : "记一条闪念… 按 Tab 切待办，回车落袋")
+                    prompt: Text(effectiveTodoMode ? t.captureTodoPlaceholder : t.captureNotePlaceholder)
                         .foregroundStyle(Color.white.opacity(0.28)),
                     axis: .vertical
                 )
@@ -705,13 +708,14 @@ struct InboxDrawerView: View {
                     )
             )
 
-            if !store.document.inbox.isEmpty {
+            // Progressive disclosure: only show filter chrome when inbox actually needs filtering or cleanup
+            if shouldShowFilterBar {
                 HStack(spacing: 4) {
                     ForEach(InboxFilter.allCases, id: \.self) { filter in
                         Button {
                             activeFilter = filter
                         } label: {
-                            Text(filter.label)
+                            Text(t.filterLabel(filter))
                                 .font(.system(size: 11, weight: activeFilter == filter ? .medium : .regular))
                                 .foregroundStyle(activeFilter == filter ? Color.white.opacity(0.92) : Color.white.opacity(0.36))
                                 .padding(.horizontal, 8)
@@ -727,17 +731,16 @@ struct InboxDrawerView: View {
                     Spacer()
 
                     if store.completedInboxTodoCount > 0 {
-                        Button("清理已完成") {
+                        Button(t.clearCompleted) {
                             withAnimation(.easeOut(duration: 0.2)) {
                                 _ = store.clearCompletedInboxTodos()
                             }
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.36))
+                        .foregroundStyle(Color.white.opacity(0.38))
                     } else {
-                        let count = store.filteredInbox(activeFilter).count
-                        Text("\(count) 项")
+                        Text(t.itemCount(store.filteredInbox(activeFilter).count))
                             .font(.system(size: 10.5))
                             .monospacedDigit()
                             .foregroundStyle(Color.white.opacity(0.28))
@@ -757,19 +760,17 @@ struct InboxDrawerView: View {
                     }
                     .padding(.vertical, 1)
                 }
-                .frame(maxHeight: 205)
+                .frame(maxHeight: 210)
             }
         }
     }
 
     private var emptyStreamPlaceholder: some View {
-        HStack(spacing: 6) {
-            Text(store.document.inbox.isEmpty ? "大脑已清空。直接打字回车落袋，按 Tab 切换 Todo / Note。" : "当前筛选下为空")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Color.white.opacity(0.26))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
+        Text(store.document.inbox.isEmpty ? t.emptyInboxHint : t.emptyFilterHint)
+            .font(.system(size: 11.5))
+            .foregroundStyle(Color.white.opacity(0.26))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
     }
 
     private func inboxRow(_ item: InboxItem) -> some View {
@@ -816,7 +817,6 @@ struct InboxDrawerView: View {
 
             if isHovered {
                 HStack(spacing: 3) {
-                    // Both Todo and Note can be pinned straight into Big 3
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                             _ = store.pinInboxItemToBig3(item.id)
@@ -834,13 +834,13 @@ struct InboxDrawerView: View {
                         .background(RoundedRectangle(cornerRadius: 5).fill(accentGold.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
-                    .help("Pin 到今日 Big 3")
+                    .help(t.pinToBig3Help)
 
                     if item.kind == .note {
                         Button {
                             store.convertNoteToTodo(item.id)
                         } label: {
-                            Text("转 Todo")
+                            Text(t.toTodoAction)
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(Color.white.opacity(0.62))
                                 .padding(.horizontal, 5)
@@ -853,7 +853,7 @@ struct InboxDrawerView: View {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(item.text, forType: .string)
-                        store.showMessage("已复制")
+                        store.showMessage(t.msgCopied)
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 9.5))
@@ -861,7 +861,7 @@ struct InboxDrawerView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
-                    .help("复制")
+                    .help(t.copyHelp)
 
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
@@ -874,7 +874,7 @@ struct InboxDrawerView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
-                    .help("删除")
+                    .help(t.deleteHelp)
                 }
             } else {
                 Text(DateKeyFormatter.timeString(for: item.createdAt))
@@ -905,10 +905,10 @@ struct InboxDrawerView: View {
                     Image(systemName: "tray")
                         .font(.system(size: 20))
                         .foregroundStyle(Color.white.opacity(0.24))
-                    Text("尚无历史归档")
+                    Text(t.noArchiveTitle)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.48))
-                    Text("按日文件夹模式下，每天的 YYYY-MM-DD.md 会直接显示在这里。")
+                    Text(t.noArchiveDetail)
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.28))
                         .multilineTextAlignment(.center)
@@ -927,7 +927,7 @@ struct InboxDrawerView: View {
                                         .monospacedDigit()
                                         .foregroundStyle(accentGold.opacity(0.85))
                                     Spacer()
-                                    Text("Big 3 · \(archive.completedBig3Count)/\(archive.big3.count)")
+                                    Text("BIG 3 · \(archive.completedBig3Count)/\(archive.big3.count)")
                                         .font(.system(size: 10.5))
                                         .monospacedDigit()
                                         .foregroundStyle(Color.white.opacity(0.36))
@@ -977,23 +977,16 @@ struct InboxDrawerView: View {
         }
     }
 
-    // MARK: - Footer Bar
+    // MARK: - Quiet Minimal Footer (Zero Redundant Shortcut Clutter)
 
     private var footerBar: some View {
         HStack(spacing: 8) {
             storageFooterIndicator
             Spacer()
-            Text("Tab 切 Todo/Note · ↵ 落袋 · Esc 收起")
-                .font(.system(size: 10.5))
-                .foregroundStyle(Color.white.opacity(0.26))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color.white.opacity(0.05))
-                .frame(height: 0.5)
-        }
+        .padding(.top, 4)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -1006,20 +999,20 @@ struct InboxDrawerView: View {
                 HStack(spacing: 5) {
                     if let vault = store.detectedObsidianVault {
                         ObsidianGemIcon(size: 11)
-                            .help("已自动识别 Vault：\(vault.vaultName)")
+                            .help(t.detectedVaultHelp(vault.vaultName))
                     } else {
                         Circle()
-                            .fill(doneGreen.opacity(0.8))
+                            .fill(doneGreen.opacity(0.75))
                             .frame(width: 5, height: 5)
                     }
                     Text(fileName)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Color.white.opacity(0.34))
                         .lineLimit(1)
                 }
             }
             .buttonStyle(.plain)
-            .help("当前 Markdown 文件：\(store.activeMarkdownFileURL.path)")
+            .help(t.activeFileHelp(store.activeMarkdownFileURL.path))
 
         case .reloadedFromDisk:
             Button {
@@ -1033,7 +1026,7 @@ struct InboxDrawerView: View {
                             .fill(accentGold.opacity(0.9))
                             .frame(width: 5, height: 5)
                     }
-                    Text("已同步外部改动")
+                    Text(t.externalSynced)
                         .font(.system(size: 10.5))
                         .foregroundStyle(accentGold.opacity(0.85))
                 }
@@ -1048,7 +1041,7 @@ struct InboxDrawerView: View {
                     Circle()
                         .fill(Color.orange.opacity(0.9))
                         .frame(width: 5, height: 5)
-                    Text("读写失败")
+                    Text(t.syncFailed)
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.orange.opacity(0.85))
                 }

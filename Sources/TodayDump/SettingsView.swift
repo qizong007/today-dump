@@ -7,16 +7,19 @@ struct SettingsView: View {
     @Bindable var store: DumpStore
     let onHotKeyChanged: (HotKeyPreset) -> Void
     let onTriggerModeChanged: () -> Void
+    let onLanguageChanged: () -> Void
 
     @State private var launchAtLogin: Bool = LaunchAtLogin.isEnabled
 
+    private var t: L10n { store.l10n }
+
     var body: some View {
         Form {
-            Section("Markdown 存储") {
+            Section(t.sectionStorage) {
                 HStack(spacing: 8) {
                     if let vault = store.detectedObsidianVault {
                         ObsidianGemIcon(size: 14)
-                            .help("已自动识别 Vault：\(vault.vaultName)")
+                            .help(t.detectedVaultHelp(vault.vaultName))
                     } else {
                         Image(systemName: store.settings.storageMode == .dailyFolder ? "folder" : "doc.text")
                             .font(.system(size: 12))
@@ -39,19 +42,19 @@ struct SettingsView: View {
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.borderless)
-                    .help("在 Finder 中显示")
+                    .help(t.revealInFinderHelp)
                 }
 
                 HStack(spacing: 8) {
-                    Button("选择文件夹…") {
+                    Button(t.chooseFolder) {
                         chooseFolder()
                     }
-                    Button("关联单个 .md…") {
+                    Button(t.linkSingleFile) {
                         chooseSingleMarkdownFile()
                     }
                     Spacer()
                     if isCustomLocation {
-                        Button("恢复默认") {
+                        Button(t.resetDefault) {
                             confirmAndSwitchFolder(to: AppSettings.defaultDocumentsFolderPath())
                         }
                         .buttonStyle(.borderless)
@@ -61,17 +64,17 @@ struct SettingsView: View {
                 }
             }
 
-            Section("通用") {
-                Picker("唤出方式", selection: $store.settings.triggerMode) {
+            Section(t.sectionGeneral) {
+                Picker(t.triggerModeLabel, selection: $store.settings.triggerMode) {
                     ForEach(TriggerMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                        Text(t.triggerModeTitle(mode)).tag(mode)
                     }
                 }
                 .onChange(of: store.settings.triggerMode) { _, _ in
                     onTriggerModeChanged()
                 }
 
-                Picker("全局快捷键", selection: $store.settings.hotKeyPreset) {
+                Picker(t.hotKeyLabel, selection: $store.settings.hotKeyPreset) {
                     ForEach(HotKeyPreset.allCases) { preset in
                         Text(preset.displayTitle).tag(preset)
                     }
@@ -80,7 +83,16 @@ struct SettingsView: View {
                     onHotKeyChanged(newValue)
                 }
 
-                Toggle("登录时自动启动", isOn: $launchAtLogin)
+                Picker(t.languageLabel, selection: $store.settings.language) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(t.languageOptionTitle(option)).tag(option)
+                    }
+                }
+                .onChange(of: store.settings.language) { _, _ in
+                    onLanguageChanged()
+                }
+
+                Toggle(t.launchAtLoginLabel, isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
                         if !LaunchAtLogin.setEnabled(enabled) {
                             launchAtLogin = LaunchAtLogin.isEnabled
@@ -89,7 +101,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 430, height: 278)
+        .frame(width: 430, height: 312)
     }
 
     private var displayPath: String {
@@ -107,8 +119,8 @@ struct SettingsView: View {
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.title = "选择 Markdown 文件夹"
-        panel.prompt = "选择"
+        panel.title = t.chooseFolderTitle
+        panel.prompt = t.choosePrompt
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -133,12 +145,12 @@ struct SettingsView: View {
         }
 
         let alert = NSAlert()
-        alert.messageText = "是否将现有 \(existingNotes.count) 份笔记一并带到新目录？"
-        alert.informativeText = "目标目录已有同名文件时会自动保留，不会被覆盖。"
+        alert.messageText = t.migrateAlertTitle(existingNotes.count)
+        alert.informativeText = t.migrateAlertBody
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "一并迁移")
-        alert.addButton(withTitle: "仅切换目录")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: t.migrateConfirmButton)
+        alert.addButton(withTitle: t.switchOnlyButton)
+        alert.addButton(withTitle: t.cancelButton)
 
         let response = alert.runModal()
         switch response {
@@ -153,8 +165,8 @@ struct SettingsView: View {
 
     private func chooseSingleMarkdownFile() {
         let panel = NSOpenPanel()
-        panel.title = "选择要关联的 Markdown 文件"
-        panel.prompt = "关联"
+        panel.title = t.linkFileTitle
+        panel.prompt = t.linkPrompt
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false

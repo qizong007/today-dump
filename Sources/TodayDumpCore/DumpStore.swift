@@ -103,6 +103,10 @@ public final class DumpStore {
 
     // MARK: - Computed Helpers
 
+    public var l10n: L10n {
+        L10n(settings.language)
+    }
+
     public var activeBig3Count: Int {
         document.big3Items.count
     }
@@ -172,7 +176,7 @@ public final class DumpStore {
         document.inbox[index].isDone = false
         document.inbox[index].completedAt = nil
         writeActiveMarkdown()
-        showMessage("已转为待办")
+        showMessage(l10n.msgConvertedToTodo)
     }
 
     public func convertTodoToNote(_ id: UUID) {
@@ -181,7 +185,7 @@ public final class DumpStore {
         document.inbox[index].isDone = false
         document.inbox[index].completedAt = nil
         writeActiveMarkdown()
-        showMessage("已转为闪念")
+        showMessage(l10n.msgConvertedToNote)
     }
 
     public func updateInboxText(_ id: UUID, text: String) {
@@ -204,7 +208,7 @@ public final class DumpStore {
         let removed = before - document.inbox.count
         if removed > 0 {
             writeActiveMarkdown()
-            showMessage("已清理 \(removed) 项已完成任务")
+            showMessage(l10n.msgClearedCompleted(removed))
         }
         return removed
     }
@@ -217,7 +221,7 @@ public final class DumpStore {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, document.big3Items.count < 3 else {
             if document.big3Items.count >= 3 {
-                showMessage("Big 3 最多 3 项，请先完成或降级一项")
+                showMessage(l10n.msgBig3Full)
             }
             return false
         }
@@ -278,7 +282,7 @@ public final class DumpStore {
         document.inbox.insert(returned, at: 0)
         writeActiveMarkdown()
         onBig3DidChange?()
-        showMessage("已取消置顶并退回 Inbox")
+        showMessage(l10n.msgUnpinned)
     }
 
     public func removeBig3(id: UUID) {
@@ -294,7 +298,7 @@ public final class DumpStore {
             return .notFound
         }
         guard document.big3Items.count < 3 else {
-            showMessage("Big 3 已满 3 项，请先完成或退回一项")
+            showMessage(l10n.msgBig3Full)
             return .full
         }
 
@@ -311,7 +315,7 @@ public final class DumpStore {
         let newIndex = document.big3Items.count - 1
         writeActiveMarkdown()
         onBig3DidChange?()
-        showMessage("已 Pin 到 Big 3 · 0\(newIndex + 1)")
+        showMessage(l10n.msgPinnedToBig3(newIndex + 1))
         return .pinned(index: newIndex)
     }
 
@@ -341,7 +345,7 @@ public final class DumpStore {
             }
             writeActiveMarkdown()
             onBig3DidChange?()
-            showMessage("已沿用昨天的 \(added) 项 Big 3")
+            showMessage(l10n.msgReusedYesterday(added))
         }
         return added
     }
@@ -406,14 +410,14 @@ public final class DumpStore {
         settings.handledCarryoverDateKey = document.activeDateKey
         writeActiveMarkdown()
         onBig3DidChange?()
-        showMessage("已结转 \(carryover.totalCount) 项到今日")
+        showMessage(l10n.msgCarriedOver(carryover.totalCount))
     }
 
     public func dismissMorningCarryover() {
         guard document.pendingCarryover != nil else { return }
         document.pendingCarryover = nil
         settings.handledCarryoverDateKey = document.activeDateKey
-        showMessage("已轻装开启今天")
+        showMessage(l10n.msgFreshStart)
     }
 
     // MARK: - Storage Linking, Folder Migration & Two-Way Reload
@@ -480,12 +484,8 @@ public final class DumpStore {
         settings.storageMode = .dailyFolder
         settings.storagePath = destURL.path
 
-        if migrateFiles {
-            if moved > 0 && skipped > 0 {
-                showMessage("已迁移 \(moved) 份笔记（跳过 \(skipped) 份同名文件）")
-            } else if moved > 0 {
-                showMessage("已将 \(moved) 份笔记迁移到新目录")
-            }
+        if migrateFiles && moved > 0 {
+            showMessage(l10n.msgMigrated(moved, skipped: skipped))
         }
 
         return FolderMigrationReport(movedCount: moved, skippedCount: skipped)

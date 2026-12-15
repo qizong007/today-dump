@@ -183,6 +183,7 @@ public enum HotKeyPreset: String, Codable, Sendable, CaseIterable, Identifiable 
 public struct AppSettings: Codable, Equatable, Sendable {
     public var triggerMode: TriggerMode
     public var hotKeyPreset: HotKeyPreset
+    public var language: AppLanguage
     public var hoverDwellMilliseconds: Int
     public var midnightResetEnabled: Bool
     public var showAmbientDots: Bool
@@ -202,7 +203,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         triggerMode: TriggerMode = .hoverAndShortcut,
         hotKeyPreset: HotKeyPreset = .optionSpace,
-        hoverDwellMilliseconds: Int = 65,
+        language: AppLanguage = .system,
+        hoverDwellMilliseconds: Int = 55,
         midnightResetEnabled: Bool = true,
         showAmbientDots: Bool = true,
         playSubtleSound: Bool = true,
@@ -212,6 +214,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     ) {
         self.triggerMode = triggerMode
         self.hotKeyPreset = hotKeyPreset
+        self.language = language
         self.hoverDwellMilliseconds = hoverDwellMilliseconds
         self.midnightResetEnabled = midnightResetEnabled
         self.showAmbientDots = showAmbientDots
@@ -219,6 +222,26 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.storageMode = storageMode
         self.storagePath = storagePath
         self.handledCarryoverDateKey = handledCarryoverDateKey
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case triggerMode, hotKeyPreset, language, hoverDwellMilliseconds
+        case midnightResetEnabled, showAmbientDots, playSubtleSound
+        case storageMode, storagePath, handledCarryoverDateKey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        triggerMode = try c.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? .hoverAndShortcut
+        hotKeyPreset = try c.decodeIfPresent(HotKeyPreset.self, forKey: .hotKeyPreset) ?? .optionSpace
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        hoverDwellMilliseconds = try c.decodeIfPresent(Int.self, forKey: .hoverDwellMilliseconds) ?? 55
+        midnightResetEnabled = try c.decodeIfPresent(Bool.self, forKey: .midnightResetEnabled) ?? true
+        showAmbientDots = try c.decodeIfPresent(Bool.self, forKey: .showAmbientDots) ?? true
+        playSubtleSound = try c.decodeIfPresent(Bool.self, forKey: .playSubtleSound) ?? true
+        storageMode = try c.decodeIfPresent(StorageMode.self, forKey: .storageMode) ?? .dailyFolder
+        storagePath = try c.decodeIfPresent(String.self, forKey: .storagePath) ?? Self.defaultDocumentsFolderPath()
+        handledCarryoverDateKey = try c.decodeIfPresent(String.self, forKey: .handledCarryoverDateKey)
     }
 }
 
