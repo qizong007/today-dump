@@ -178,12 +178,6 @@ struct InboxDrawerView: View {
                     lineWidth: 0.6
                 )
         )
-        .shadow(
-            color: Color.black.opacity(uiState.isExpanded ? 0.56 : 0.22),
-            radius: uiState.isExpanded ? 26 : 6,
-            x: 0,
-            y: uiState.isExpanded ? 14 : 2
-        )
         .overlay(alignment: .bottom) {
             if uiState.isExpanded, let message = store.transientMessage {
                 Text(message)
