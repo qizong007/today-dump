@@ -228,6 +228,7 @@ public struct L10n: Sendable {
         pick("已结转 \(count) 项到今日", "已結轉 \(count) 項到今日", "Carried over \(count) items")
     }
     public var msgFreshStart: String { pick("已轻装开启今天", "已輕裝開啟今天", "Fresh start for today") }
+    public var msgSaved: String { pick("已保存", "已儲存", "Saved") }
     public var msgCopied: String { pick("已复制", "已複製", "Copied") }
     public func msgMigrated(_ moved: Int, skipped: Int) -> String {
         if skipped > 0 {

@@ -231,6 +231,7 @@ public final class DumpStore {
               let index = document.inbox.firstIndex(where: { $0.id == id }) else { return }
         document.inbox[index].text = cleaned
         writeActiveMarkdown()
+        showMessage(l10n.msgSaved)
     }
 
     public func moveInboxItem(fromID sourceID: UUID, toID destinationID: UUID) {
@@ -291,6 +292,7 @@ public final class DumpStore {
             settings.focusedBig3Text = cleaned
         }
         writeActiveMarkdown()
+        showMessage(l10n.msgSaved)
     }
 
     @discardableResult

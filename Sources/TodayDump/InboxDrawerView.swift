@@ -596,27 +596,11 @@ struct InboxDrawerView: View {
         let isBeingDragged = draggingBig3ID == item.id
 
         return HStack(spacing: 6) {
-            ZStack {
-                if isHovered && store.activeBig3Count > 1 {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.38))
-                } else {
-                    Text("0\(index + 1)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(accentGold.opacity(0.52))
-                }
-            }
-            .frame(width: 16, height: 22)
-            .contentShape(Rectangle())
-            .onDrag {
-                draggingBig3ID = item.id
-                uiState.isDraggingItem = true
-                return NSItemProvider(object: item.id.uuidString as NSString)
-            } preview: {
-                dragPreviewPill(text: item.text, accent: accentGold)
-            }
+            Text("0\(index + 1)")
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(accentGold.opacity(0.52))
+                .frame(width: 16, height: 22)
 
             // Solid 24x24 hit target isolated from drag gestures so clicks always fire immediately
             Button {
@@ -1041,19 +1025,6 @@ struct InboxDrawerView: View {
                     }
                     .buttonStyle(.plain)
                     .help(t.editHelp)
-
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(item.text, forType: .string)
-                        store.showMessage(t.msgCopied)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help(t.copyHelp)
 
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
