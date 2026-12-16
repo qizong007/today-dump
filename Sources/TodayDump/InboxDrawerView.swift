@@ -42,9 +42,12 @@ struct InboxDrawerView: View {
     enum PendingDeleteTarget: Equatable {
         case big3(UUID)
         case inbox(UUID)
-        case clearCompleted
     }
     @State private var pendingDelete: PendingDeleteTarget? = nil
+    /// Completed todos stay hidden until the eye toggle is switched on.
+    @State private var showCompletedInbox: Bool = false
+    /// Just-checked todos that stay on screen briefly so the check is seen before they hide.
+    @State private var lingeringDoneInboxIDs: Set<UUID> = []
     @State private var pendingDeleteResetTask: Task<Void, Never>? = nil
     @State private var lastAppendedInboxID: UUID? = nil
 
@@ -1286,38 +1289,38 @@ struct InboxDrawerView: View {
 
                 Spacer()
 
-                if store.completedInboxTodoCount > 0 {
-                    if pendingDelete == .clearCompleted {
-                        inlineDeleteConfirmation(
-                            confirmLabel: t.confirmClearCompleted(store.completedInboxTodoCount),
-                            onConfirm: {
-                                disarmDelete()
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    _ = store.clearCompletedInboxTodos()
-                                }
-                            },
-                            onCancel: {
-                                disarmDelete()
-                            }
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-                    } else {
-                        Button(t.clearCompleted) {
-                            armDelete(.clearCompleted)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.38))
-                    }
-                } else if !store.document.inbox.isEmpty {
-                    Text(t.itemCount(store.filteredInbox(activeFilter).count))
+                if !store.document.inbox.isEmpty {
+                    Text(t.itemCount(visibleInboxItems.count))
                         .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(Color.white.opacity(0.28))
                 }
+
+                let completedCount = store.completedInboxTodoCount
+                if completedCount > 0 {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showCompletedInbox.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showCompletedInbox ? "eye" : "eye.slash")
+                            .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(showCompletedInbox ? doneGreen.opacity(0.85) : Color.white.opacity(0.36))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill(showCompletedInbox ? doneGreen.opacity(0.12) : Color.clear)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(showCompletedInbox ? t.hideCompletedHelp : t.showCompletedHelp(completedCount))
+                    .transition(.opacity)
+                }
             }
 
-            let items = store.filteredInbox(activeFilter)
+            let items = visibleInboxItems
             if items.isEmpty {
                 emptyStreamPlaceholder
             } else {
@@ -1453,8 +1456,18 @@ struct InboxDrawerView: View {
         }
     }
 
+    /// Inbox rows actually shown: the active filter, minus completed todos unless the eye is on.
+    private var visibleInboxItems: [InboxItem] {
+        store.filteredInbox(activeFilter, hidingCompleted: !showCompletedInbox, keeping: lingeringDoneInboxIDs)
+    }
+
     private var emptyStreamPlaceholder: some View {
-        Text(store.document.inbox.isEmpty ? t.emptyInboxHint : t.emptyFilterHint)
+        let onlyCompletedHidden = !showCompletedInbox && !store.filteredInbox(activeFilter).isEmpty
+        return Text(
+            store.document.inbox.isEmpty
+                ? t.emptyInboxHint
+                : (onlyCompletedHidden ? t.allDoneHiddenHint : t.emptyFilterHint)
+        )
             .font(.system(size: 11.5))
             .foregroundStyle(Color.white.opacity(0.26))
             .frame(maxWidth: .infinity)
@@ -1477,6 +1490,9 @@ struct InboxDrawerView: View {
                         withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
                             if isEditingReminder { closeReminderEditor() }
                             store.toggleInboxTodo(item.id)
+                        }
+                        if !showCompletedInbox, store.document.inbox.first(where: { $0.id == item.id })?.isDone == true {
+                            lingerThenHideCompleted(item.id)
                         }
                     } label: {
                         ZStack {
@@ -2546,7 +2562,7 @@ struct InboxDrawerView: View {
         inboxDragTranslationY = value.translation.height
         let effectiveOffset = inboxDragTranslationY - inboxDragAccumulatedStepY
 
-        let visibleItems = store.filteredInbox(activeFilter)
+        let visibleItems = visibleInboxItems
         guard let currentIndex = visibleItems.firstIndex(where: { $0.id == itemID }) else { return }
 
         if currentIndex + 1 < visibleItems.count {
@@ -2868,6 +2884,17 @@ struct InboxDrawerView: View {
         uiState.hasActiveDraftText = false
         syncMentionUIState()
         lastAppendedInboxID = item.id
+    }
+
+    /// Keeps a just-checked todo visible for a beat, then lets it slide out of the hidden-completed list.
+    private func lingerThenHideCompleted(_ id: UUID) {
+        lingeringDoneInboxIDs.insert(id)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            withAnimation(.easeOut(duration: 0.25)) {
+                _ = lingeringDoneInboxIDs.remove(id)
+            }
+        }
     }
 
     private func performCompletionFeedback() {

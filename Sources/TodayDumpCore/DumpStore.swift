@@ -221,6 +221,18 @@ public final class DumpStore {
         document.inbox.filter { $0.kind == .todo && $0.isDone }.count
     }
 
+    /// Inbox items for a filter. With `hidingCompleted`, finished todos are left out
+    /// (except IDs in `keeping`, e.g. a todo that was just checked and is still animating out).
+    public func filteredInbox(
+        _ filter: InboxFilter,
+        hidingCompleted: Bool,
+        keeping keptIDs: Set<UUID> = []
+    ) -> [InboxItem] {
+        let items = filteredInbox(filter)
+        guard hidingCompleted else { return items }
+        return items.filter { !($0.kind == .todo && $0.isDone) || keptIDs.contains($0.id) }
+    }
+
     public func filteredInbox(_ filter: InboxFilter) -> [InboxItem] {
         switch filter {
         case .all:
@@ -355,19 +367,6 @@ public final class DumpStore {
         writeActiveMarkdown()
         evaluateReminders(emitTrigger: false)
         showMessage(l10n.msgDeleted)
-    }
-
-    @discardableResult
-    public func clearCompletedInboxTodos() -> Int {
-        let before = document.inbox.count
-        document.inbox.removeAll { $0.kind == .todo && $0.isDone }
-        let removed = before - document.inbox.count
-        if removed > 0 {
-            writeActiveMarkdown()
-            evaluateReminders(emitTrigger: false)
-            showMessage(l10n.msgClearedCompleted(removed))
-        }
-        return removed
     }
 
     // MARK: - Big 3 Crown Actions (Dynamic 1...3, Draggable, Pinnable)

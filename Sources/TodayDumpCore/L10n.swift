@@ -234,7 +234,10 @@ public struct L10n: Sendable {
     public var captureNoteLockedPlaceholder: String {
         pick("记一条闪念…", "記一條閃念…", "Jot a thought…")
     }
-    public var clearCompleted: String { pick("清理已完成", "清理已完成", "Clear done") }
+    public func showCompletedHelp(_ count: Int) -> String {
+        pick("显示已完成（\(count) 项）", "顯示已完成（\(count) 項）", count == 1 ? "Show 1 completed" : "Show \(count) completed")
+    }
+    public var hideCompletedHelp: String { pick("隐藏已完成", "隱藏已完成", "Hide completed") }
     public func itemCount(_ count: Int) -> String {
         pick("\(count) 项", "\(count) 項", count == 1 ? "1 item" : "\(count) items")
     }
@@ -244,15 +247,15 @@ public struct L10n: Sendable {
     public var emptyFilterHint: String {
         pick("当前筛选下为空", "目前篩選下為空", "Nothing here")
     }
+    public var allDoneHiddenHint: String {
+        pick("都完成了。点眼睛查看已完成。", "都完成了。點眼睛查看已完成。", "All done. Tap the eye to see completed.")
+    }
     public var pinToBig3Help: String { pick("Pin 到 Big 3", "Pin 到 Big 3", "Pin to Big 3") }
     public var toTodoAction: String { pick("转 Todo", "轉 Todo", "To Task") }
     public var copyHelp: String { pick("复制", "複製", "Copy") }
     public var editHelp: String { pick("编辑（也可双击文字）", "編輯（也可雙擊文字）", "Edit (or double-click text)") }
     public var deleteHelp: String { pick("删除", "刪除", "Delete") }
     public var confirmDeleteButton: String { pick("确认删除", "確認刪除", "Delete") }
-    public func confirmClearCompleted(_ count: Int) -> String {
-        pick("确认清理 \(count) 项", "確認清理 \(count) 項", "Clear \(count)")
-    }
 
     // MARK: - Archive & History Detail
     public var archiveListTitle: String { pick("历史归档", "歷史歸檔", "Past Days") }
@@ -281,9 +284,6 @@ public struct L10n: Sendable {
     // MARK: - Toast Messages
     public var msgConvertedToTodo: String { pick("已转为待办", "已轉為待辦", "Converted to task") }
     public var msgConvertedToNote: String { pick("已转为闪念", "已轉為閃念", "Converted to note") }
-    public func msgClearedCompleted(_ count: Int) -> String {
-        pick("已清理 \(count) 项已完成", "已清理 \(count) 項已完成", "Cleared \(count) completed")
-    }
     public var msgBig3Full: String {
         pick("Big 3 最多 3 项，请先完成或退回一项", "Big 3 最多 3 項，請先完成或退回一項", "Big 3 is full (max 3)")
     }

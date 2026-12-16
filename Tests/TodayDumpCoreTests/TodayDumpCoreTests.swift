@@ -240,6 +240,26 @@ struct DumpStoreTests {
         #expect(store.document.inbox.contains(where: { $0.text == "外部编辑器新增任务" && $0.kind == .todo }))
     }
 
+    @Test("Completed todos can be hidden from the Inbox without being deleted")
+    func hidingCompletedInboxTodos() throws {
+        let (settingsDir, notesDir) = try makeTempPair()
+        defer { try? FileManager.default.removeItem(at: settingsDir.deletingLastPathComponent()) }
+
+        let store = DumpStore(settingsDirectoryURL: settingsDir, initialSettings: AppSettings(storagePath: notesDir.path))
+        let done = try #require(store.capture("已完成的待办"))
+        store.capture("还没做的待办")
+        store.capture("一条闪念", forceTodo: false)
+        store.toggleInboxTodo(done.id)
+
+        #expect(store.completedInboxTodoCount == 1)
+        #expect(store.filteredInbox(.all, hidingCompleted: false).count == 3)
+        #expect(store.filteredInbox(.all, hidingCompleted: true).map(\.text) == ["还没做的待办", "一条闪念"])
+        #expect(store.filteredInbox(.todo, hidingCompleted: true).map(\.text) == ["还没做的待办"])
+        #expect(store.filteredInbox(.todo, hidingCompleted: true, keeping: [done.id]).count == 2)
+        // Hiding never removes anything from the document
+        #expect(store.document.inbox.count == 3)
+    }
+
     @Test("Midnight rollover supports filling empty Big 3 directly from yesterday")
     func midnightRolloverAndFillFromYesterday() throws {
         let (settingsDir, notesDir) = try makeTempPair()
