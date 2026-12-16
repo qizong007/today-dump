@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Today Dump"
-VERSION="${TODAY_DUMP_VERSION:-0.1.1}"
+VERSION="${TODAY_DUMP_VERSION:-0.1.2}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_SRC="$DIST_DIR/${APP_NAME}.app"
 BG_PNG="$ROOT_DIR/Resources/DMGBackground.png"

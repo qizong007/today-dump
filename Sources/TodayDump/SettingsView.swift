@@ -43,7 +43,7 @@ struct SettingsView: View {
     private let alertRed = Color(red: 0.96, green: 0.32, blue: 0.32)
 
     private var appVersionText: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2"
         return "Today Dump v\(version)"
     }
 
