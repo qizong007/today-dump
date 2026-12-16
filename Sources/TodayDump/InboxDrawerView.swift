@@ -59,6 +59,8 @@ struct InboxDrawerView: View {
     enum MentionContext: Equatable {
         case capture
         case big3
+        case editBig3(UUID)
+        case editInbox(UUID)
     }
     @State private var pendingCaptureReminder: ReminderTime? = nil
     @State private var pendingBig3Reminder: ReminderTime? = nil
@@ -66,6 +68,7 @@ struct InboxDrawerView: View {
     @State private var manualBig3MentionOpen: Bool = false
     @State private var dismissedCaptureMentionText: String? = nil
     @State private var dismissedBig3MentionText: String? = nil
+    @State private var dismissedEditMentionText: String? = nil
     @State private var mentionSelectedIndex: Int = 0
     @State private var mentionUserNavigated: Bool = false
 
@@ -125,6 +128,23 @@ struct InboxDrawerView: View {
         return ReminderTime.activeMention(in: newBig3Text)
     }
 
+    /// `@` mention inside the inline edit field of an existing Big 3 item or Todo.
+    private var activeEditMention: (context: MentionContext, match: ReminderMentionMatch)? {
+        switch focusTarget {
+        case let .editBig3(id) where editingBig3ID == id:
+            guard dismissedEditMentionText != editingBig3Text,
+                  let match = ReminderTime.activeMention(in: editingBig3Text) else { return nil }
+            return (.editBig3(id), match)
+        case let .editInbox(id) where editingInboxID == id:
+            guard store.document.inbox.first(where: { $0.id == id })?.kind == .todo,
+                  dismissedEditMentionText != editingInboxText,
+                  let match = ReminderTime.activeMention(in: editingInboxText) else { return nil }
+            return (.editInbox(id), match)
+        default:
+            return nil
+        }
+    }
+
     private var activeMentionContext: MentionContext? {
         if focusTarget == .capture, effectiveTodoMode, (activeCaptureMentionMatch != nil || manualCaptureMentionOpen) {
             return .capture
@@ -132,13 +152,14 @@ struct InboxDrawerView: View {
         if focusTarget == .newBig3, (activeBig3MentionMatch != nil || manualBig3MentionOpen) {
             return .big3
         }
-        return nil
+        return activeEditMention?.context
     }
 
     private var activeMentionMatch: ReminderMentionMatch? {
         switch activeMentionContext {
         case .capture: return activeCaptureMentionMatch
         case .big3: return activeBig3MentionMatch
+        case .editBig3, .editInbox: return activeEditMention?.match
         case nil: return nil
         }
     }
@@ -185,6 +206,12 @@ struct InboxDrawerView: View {
             mentionSelectedIndex = 0
             mentionUserNavigated = false
             syncMentionUIState()
+        }
+        .onChange(of: editingBig3Text) { _, newValue in
+            handleEditMentionTextChange(newValue)
+        }
+        .onChange(of: editingInboxText) { _, newValue in
+            handleEditMentionTextChange(newValue)
         }
         .onChange(of: manualCaptureMentionOpen) { _, _ in
             mentionSelectedIndex = 0
@@ -850,7 +877,7 @@ struct InboxDrawerView: View {
         let displayedReminder = inlinePreview ?? pendingBig3Reminder
         let showBig3Mention = activeMentionContext == .big3 && !activeMentionSuggestions.isEmpty
 
-        return VStack(spacing: 5) {
+        return VStack(spacing: 6) {
             HStack(spacing: 9) {
                 Image(systemName: "sparkle")
                     .font(.system(size: 10))
@@ -1091,7 +1118,7 @@ struct InboxDrawerView: View {
                                         _ = store.toggleBig3Focus(id: item.id)
                                     }
                                 } label: {
-                                    Image(systemName: item.isFocused ? "sun.max.fill" : "scope")
+                                    Image(systemName: "scope")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(item.isFocused ? accentGold : Color.white.opacity(0.58))
                                         .frame(width: 22, height: 20)
@@ -1205,6 +1232,10 @@ struct InboxDrawerView: View {
             )
             .onHover { hovering in
                 hoveringBig3ID = hovering ? item.id : (hoveringBig3ID == item.id ? nil : hoveringBig3ID)
+            }
+
+            if activeMentionContext == .editBig3(item.id) {
+                editMentionPopup(context: .editBig3(item.id))
             }
 
             if isEditingReminder {
@@ -1323,6 +1354,8 @@ struct InboxDrawerView: View {
                         dismissActiveMention()
                     }
                 )
+                // Same 6pt gap to the input as the Big 3 / edit popups (stack spacing 8 + dock top inset 2 - 4)
+                .padding(.bottom, -4)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
@@ -1698,6 +1731,10 @@ struct InboxDrawerView: View {
             }
             .onHover { hovering in
                 hoveringInboxID = hovering ? item.id : (hoveringInboxID == item.id ? nil : hoveringInboxID)
+            }
+
+            if activeMentionContext == .editInbox(item.id) {
+                editMentionPopup(context: .editInbox(item.id))
             }
 
             if isEditingReminder && item.kind == .todo {
@@ -2596,40 +2633,55 @@ struct InboxDrawerView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.92)))
     }
 
+    /// Layout tokens shared by the `@` time popup and the input it attaches to,
+    /// so both share the same outer edges, inner padding and corner radius.
+    private enum MentionPopupMetrics {
+        static let outerRadius: CGFloat = 10
+        static let innerPadding: CGFloat = 10
+        static let cellRadius: CGFloat = 7
+        static let cellSpacing: CGFloat = 8
+        static let cellHeight: CGFloat = 32
+        static let sectionSpacing: CGFloat = 10
+    }
+
     private func reminderMentionPopup(
         suggestions: [ReminderSuggestion],
         selectedIndex: Int,
         onPick: @escaping (ReminderSuggestion) -> Void,
         onDismiss: @escaping () -> Void
     ) -> some View {
+        typealias M = MentionPopupMetrics
         let clampedSelected = min(max(0, selectedIndex), max(0, suggestions.count - 1))
         let columns = [
-            GridItem(.flexible(), spacing: 6),
-            GridItem(.flexible(), spacing: 6)
+            GridItem(.flexible(), spacing: M.cellSpacing),
+            GridItem(.flexible(), spacing: M.cellSpacing)
         ]
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: M.sectionSpacing) {
+            HStack(spacing: 6) {
                 Image(systemName: "alarm.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(alertRed.opacity(0.9))
                 Text(t.reminderMentionHeader)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.78))
-                Spacer()
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.80))
+                Spacer(minLength: 12)
                 Text(t.reminderMentionNavHint)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.white.opacity(0.32))
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.34))
+                    .lineLimit(1)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.38))
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.40))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
+            .frame(height: 18)
 
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: M.cellSpacing) {
                 ForEach(Array(suggestions.enumerated()), id: \.element.id) { idx, suggestion in
                     let isSelected = idx == clampedSelected
                     let tagText: String? = switch suggestion.kind {
@@ -2640,28 +2692,28 @@ struct InboxDrawerView: View {
                     Button {
                         onPick(suggestion)
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Text(suggestion.time.formatted)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                                 .monospacedDigit()
-                                .foregroundStyle(isSelected ? alertRed : Color.white.opacity(0.88))
-                            Spacer(minLength: 4)
+                                .foregroundStyle(isSelected ? alertRed : Color.white.opacity(0.90))
+                            Spacer(minLength: 0)
                             if let tagText {
                                 Text(tagText)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(.system(size: 10.5, weight: .medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(isSelected ? alertRed.opacity(0.82) : Color.white.opacity(0.38))
+                                    .foregroundStyle(isSelected ? alertRed.opacity(0.80) : Color.white.opacity(0.40))
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, M.innerPadding)
+                        .frame(maxWidth: .infinity, minHeight: M.cellHeight, maxHeight: M.cellHeight)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? alertRed.opacity(0.18) : Color.white.opacity(0.05))
+                            RoundedRectangle(cornerRadius: M.cellRadius, style: .continuous)
+                                .fill(isSelected ? alertRed.opacity(0.16) : Color.white.opacity(0.05))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: M.cellRadius, style: .continuous)
                                         .strokeBorder(
-                                            isSelected ? alertRed.opacity(0.52) : Color.white.opacity(0.06),
+                                            isSelected ? alertRed.opacity(0.50) : Color.white.opacity(0.07),
                                             lineWidth: isSelected ? 0.8 : 0.5
                                         )
                                 )
@@ -2672,13 +2724,13 @@ struct InboxDrawerView: View {
                 }
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
+        .padding(M.innerPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: M.outerRadius, style: .continuous)
                 .fill(Color(red: 0.075, green: 0.08, blue: 0.095))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: M.outerRadius, style: .continuous)
                         .strokeBorder(alertRed.opacity(0.24), lineWidth: 0.7)
                 )
         )
@@ -2722,10 +2774,59 @@ struct InboxDrawerView: View {
                 dismissedBig3MentionText = nil
             }
             focusTarget = .newBig3
+
+        case let .editBig3(id):
+            editingBig3Text = Self.removingMentionToken(from: editingBig3Text)
+            withAnimation(.easeOut(duration: 0.14)) {
+                store.setBig3Reminder(id: id, time: suggestion.time)
+            }
+            dismissedEditMentionText = nil
+            focusTarget = .editBig3(id)
+
+        case let .editInbox(id):
+            editingInboxText = Self.removingMentionToken(from: editingInboxText)
+            withAnimation(.easeOut(duration: 0.14)) {
+                store.setInboxReminder(id: id, time: suggestion.time)
+            }
+            dismissedEditMentionText = nil
+            focusTarget = .editInbox(id)
         }
         mentionSelectedIndex = 0
         mentionUserNavigated = false
         syncMentionUIState()
+    }
+
+    private static func removingMentionToken(from text: String) -> String {
+        guard let match = ReminderTime.activeMention(in: text) else { return text }
+        var updated = text
+        updated.removeSubrange(match.tokenRange)
+        return updated
+            .replacingOccurrences(of: "[ \\t]{2,}$", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private func handleEditMentionTextChange(_ newValue: String) {
+        if dismissedEditMentionText != nil && dismissedEditMentionText != newValue {
+            dismissedEditMentionText = nil
+        }
+        mentionSelectedIndex = 0
+        mentionUserNavigated = false
+        syncMentionUIState()
+    }
+
+    private func editMentionPopup(context: MentionContext) -> some View {
+        reminderMentionPopup(
+            suggestions: activeMentionSuggestions,
+            selectedIndex: mentionSelectedIndex,
+            onPick: { suggestion in
+                applyMentionSuggestion(suggestion, context: context)
+            },
+            onDismiss: {
+                dismissActiveMention()
+            }
+        )
+        .padding(.top, 2) // row stack spacing 4 + 2 = the shared 6pt gap
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private func dismissActiveMention() {
@@ -2740,6 +2841,10 @@ struct InboxDrawerView: View {
             if ReminderTime.activeMention(in: newBig3Text) != nil {
                 dismissedBig3MentionText = newBig3Text
             }
+        case .editBig3:
+            dismissedEditMentionText = editingBig3Text
+        case .editInbox:
+            dismissedEditMentionText = editingInboxText
         case nil:
             manualCaptureMentionOpen = false
             manualBig3MentionOpen = false

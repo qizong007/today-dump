@@ -166,10 +166,10 @@ public struct L10n: Sendable {
     }
     public var unpinToInboxHelp: String { pick("取消置顶，退回 Inbox", "取消置頂，退回 Inbox", "Unpin back to Inbox") }
     public var removeHelp: String { pick("移除", "移除", "Remove") }
-    public var focusOnItemHelp: String { pick("设为当前专注（亮暖金灯）", "設為目前專注（亮暖金燈）", "Focus on this item (amber light)") }
+    public var focusOnItemHelp: String { pick("设为当前专注", "設為目前專注", "Focus on this item") }
     public var cancelFocusHelp: String { pick("取消专注", "取消專注", "Clear focus") }
     public var inFocusBadge: String { pick("专注中", "專注中", "Focusing") }
-    public var msgFocusStarted: String { pick("已进入专注，亮起暖金灯", "已進入專注，亮起暖金燈", "Focusing — amber light on") }
+    public var msgFocusStarted: String { pick("进入专注", "進入專注", "Focus on") }
     public var msgFocusCleared: String { pick("已退出专注", "已退出專注", "Focus cleared") }
 
     // MARK: - Reminders
@@ -194,24 +194,20 @@ public struct L10n: Sendable {
     // MARK: - Routine Settings
     public var settingsTabGeneral: String { pick("通用", "一般", "General") }
     public var settingsTabRoutine: String { pick("每日 Routine", "每日 Routine", "Daily Routine") }
-    public var sectionRoutineFile: String { pick("Routine 模板文件", "Routine 範本檔案", "Routine Template File") }
-    public var sectionRoutineList: String { pick("每日待办模板", "每日待辦範本", "Daily Todo Templates") }
+    public var sectionRoutineFile: String { pick("模板文件", "範本檔案", "Template File") }
+    public var sectionRoutineList: String { pick("每日待办", "每日待辦", "Daily Todos") }
     public var routineDescription: String {
         pick(
-            "每天进入新的一天时，会自动将以下模板作为待办插入今日 Tasks（支持 @10:00 设提醒）。",
-            "每天進入新的一天時，會自動將以下範本作為待辦插入今日 Tasks（支援 @10:00 設提醒）。",
-            "Automatically inserted into today's Tasks at the start of each new day (supports @10:00 reminders)."
+            "每天第一次进入新的一天时，自动加入今日待办。",
+            "每天第一次進入新的一天時，自動加入今日待辦。",
+            "Added to today's Tasks at the start of each new day."
         )
     }
     public var routineAddPlaceholder: String {
-        pick("添加一条每日待办… 如：晨间复盘 @09:00", "新增一條每日待辦… 如：晨間覆盤 @09:00", "Add a daily routine… e.g. Morning review @09:00")
+        pick("添加一项，回车保存（可写 @09:00）", "新增一項，Enter 儲存（可寫 @09:00）", "Add one, press Return (supports @09:00)")
     }
-    public var routineAddButton: String { pick("添加", "新增", "Add") }
-    public var routineEmptyHint: String {
-        pick("还没有 Routine 模板。添加后每天会自动插入今日待办。", "還沒有 Routine 範本。新增後每天會自動插入今日待辦。", "No routines yet. Items added here will be inserted into Tasks every morning.")
-    }
-    public var routineApplyTodayButton: String { pick("立即插入今日待办", "立即插入今日待辦", "Insert into Today Now") }
-    public var routineOpenFileHelp: String { pick("在 Finder 中显示 routines.md", "在 Finder 中顯示 routines.md", "Reveal routines.md in Finder") }
+    public var routineApplyTodayButton: String { pick("加入今天", "加入今天", "Add to Today") }
+    public var routineOpenFileHelp: String { pick("在 Finder 中显示", "在 Finder 中顯示", "Show in Finder") }
     public func msgRoutinesApplied(_ count: Int) -> String {
         if count == 0 {
             return pick("今日已包含全部 Routine 待办", "今日已包含全部 Routine 待辦", "All routines are already in today's tasks")
