@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyManager: GlobalHotKeyManager!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
+    private var updateController: UpdateController!
     private let settingsWindowState = SettingsWindowState()
     private var dayChangeObserver: Any?
     private var wakeObserver: Any?
@@ -47,6 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItemIcon()
         installDayRolloverObservers()
         startReminderTicker()
+
+        updateController = UpdateController { [weak self] in
+            self?.store.l10n ?? L10n(resolved: .en)
+        }
+        updateController.startAutomaticChecks()
 
         if store.document.big3Items.isEmpty && store.document.inbox.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -247,6 +253,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        if let release = updateController.availableRelease {
+            let updateItem = NSMenuItem(
+                title: t.menuUpdateAvailable(release.version),
+                action: #selector(menuShowAvailableUpdate),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+        } else {
+            let checkItem = NSMenuItem(
+                title: t.menuCheckForUpdates,
+                action: #selector(menuCheckForUpdates),
+                keyEquivalent: ""
+            )
+            checkItem.target = self
+            menu.addItem(checkItem)
+        }
+
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(
             title: t.menuQuit,
             action: #selector(menuQuit),
@@ -281,6 +307,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func menuCheckForUpdates() {
+        updateController.checkNow()
+    }
+
+    @objc private func menuShowAvailableUpdate() {
+        guard let release = updateController.availableRelease else { return }
+        updateController.presentAvailable(release)
+    }
+
     @objc private func menuQuit() {
         NSApp.terminate(nil)
     }
@@ -298,6 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settingsView = SettingsView(
             store: store,
             windowState: settingsWindowState,
+            updates: updateController,
             onHotKeyChanged: { [weak self] preset in
                 self?.hotKeyManager.register(preset: preset)
             },

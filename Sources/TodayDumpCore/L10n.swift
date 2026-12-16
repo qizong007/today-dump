@@ -349,4 +349,36 @@ public struct L10n: Sendable {
     public var menuSettings: String { pick("偏好设置…", "偏好設定…", "Settings…") }
     public var menuRevealMarkdown: String { pick("在 Finder 中打开 Markdown 文件", "在 Finder 中打開 Markdown 檔案", "Reveal Markdown in Finder") }
     public var menuQuit: String { pick("退出 Today Dump", "結束 Today Dump", "Quit Today Dump") }
+
+    // MARK: - Updates
+    public var menuCheckForUpdates: String { pick("检查更新…", "檢查更新…", "Check for Updates…") }
+    public func menuUpdateAvailable(_ version: String) -> String {
+        pick("下载新版本 v\(version)…", "下載新版本 v\(version)…", "Download v\(version)…")
+    }
+    public var checkForUpdatesButton: String { pick("检查更新", "檢查更新", "Check for Updates") }
+    public var updateChecking: String { pick("正在检查…", "正在檢查…", "Checking…") }
+    public var updateUpToDateShort: String { pick("已是最新版本", "已是最新版本", "Up to date") }
+    public func updateAvailableShort(_ version: String) -> String {
+        pick("有新版本 v\(version)", "有新版本 v\(version)", "v\(version) available")
+    }
+    public var updateFailedShort: String { pick("检查失败", "檢查失敗", "Check failed") }
+    public func updateAvailableTitle(_ version: String) -> String {
+        pick("Today Dump v\(version) 已发布", "Today Dump v\(version) 已發佈", "Today Dump v\(version) is available")
+    }
+    public func updateAvailableBody(current: String, notes: String) -> String {
+        let head = pick("你正在使用 v\(current)。", "你正在使用 v\(current)。", "You have v\(current).")
+        return notes.isEmpty ? head : head + "\n\n" + notes
+    }
+    public var updateDownloadButton: String { pick("下载更新", "下載更新", "Download") }
+    public var updateViewReleaseButton: String { pick("查看详情", "查看詳情", "Release Notes") }
+    public var updateLaterButton: String { pick("稍后", "稍後", "Later") }
+    public var updateUpToDateTitle: String { pick("已是最新版本", "已是最新版本", "You're up to date") }
+    public func updateUpToDateBody(_ version: String) -> String {
+        pick("Today Dump v\(version) 是目前最新的版本。", "Today Dump v\(version) 是目前最新的版本。", "Today Dump v\(version) is the latest version.")
+    }
+    public var updateFailedTitle: String { pick("无法检查更新", "無法檢查更新", "Couldn't check for updates") }
+    public var updateFailedBody: String {
+        pick("请检查网络连接后再试。", "請檢查網路連線後再試。", "Check your internet connection and try again.")
+    }
+    public var okButton: String { pick("好", "好", "OK") }
 }

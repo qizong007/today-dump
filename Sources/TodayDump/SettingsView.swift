@@ -19,6 +19,7 @@ final class SettingsWindowState {
 struct SettingsView: View {
     @Bindable var store: DumpStore
     @Bindable var windowState: SettingsWindowState
+    let updates: UpdateController
     let onHotKeyChanged: (HotKeyPreset) -> Void
     let onTriggerModeChanged: () -> Void
     let onLanguageChanged: () -> Void
@@ -74,6 +75,8 @@ struct SettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
 
+                updateStatusView
+
                 Spacer()
 
                 Button(role: .destructive) {
@@ -97,6 +100,44 @@ struct SettingsView: View {
             if windowState.selectedTab == .routine {
                 store.reloadRoutinesFromDisk()
             }
+        }
+    }
+
+    // MARK: - Update check (footer)
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updates.state {
+        case .checking:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text(t.updateChecking)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+        case let .available(release):
+            Button {
+                updates.presentAvailable(release)
+            } label: {
+                Text(t.updateAvailableShort(release.version))
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.link)
+        case .upToDate:
+            Button(t.updateUpToDateShort) { updates.checkNow() }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .help(t.checkForUpdatesButton)
+        case .failed:
+            Button(t.updateFailedShort) { updates.checkNow() }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
+                .help(t.checkForUpdatesButton)
+        case .idle:
+            Button(t.checkForUpdatesButton) { updates.checkNow() }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
         }
     }
 

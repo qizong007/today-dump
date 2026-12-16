@@ -834,3 +834,34 @@ struct ReminderTests {
         #expect(day2MD.contains("- [ ] 喝水拉伸"))
     }
 }
+
+@Suite("UpdateChecker")
+struct UpdateCheckerTests {
+    @Test("Compares dotted versions numerically, ignoring a v prefix")
+    func versionComparison() {
+        #expect(UpdateChecker.isNewer("v0.1.3", than: "0.1.2"))
+        #expect(UpdateChecker.isNewer("0.1.10", than: "0.1.9"))
+        #expect(UpdateChecker.isNewer("1.0", than: "0.9.9"))
+        #expect(UpdateChecker.isNewer("0.2.0-beta", than: "0.1.9"))
+        #expect(!UpdateChecker.isNewer("0.1.2", than: "0.1.2"))
+        #expect(!UpdateChecker.isNewer("v0.1.2", than: "0.1.3"))
+        #expect(!UpdateChecker.isNewer("0.1", than: "0.1.0"))
+        #expect(!UpdateChecker.isNewer("garbage", than: "0.1.0"))
+    }
+
+    @Test("Parses the GitHub latest-release payload and picks the DMG")
+    func parsesRelease() throws {
+        let json = """
+        {"tag_name":"v0.1.3","html_url":"https://github.com/qizong007/today-dump/releases/tag/v0.1.3",
+         "body":"中文说明\\n\\n---\\n\\nEnglish notes","draft":false,"prerelease":false,
+         "assets":[{"name":"Today-Dump-0.1.3-macOS-arm64.zip","browser_download_url":"https://example.com/a.zip"},
+                   {"name":"Today-Dump-0.1.3-macOS-arm64.dmg","browser_download_url":"https://example.com/a.dmg"}]}
+        """
+        let release = try UpdateChecker.parseRelease(Data(json.utf8))
+        #expect(release.version == "0.1.3")
+        #expect(release.dmgURL?.absoluteString == "https://example.com/a.dmg")
+        #expect(release.localizedNotes(for: .zhHans) == "中文说明")
+        #expect(release.localizedNotes(for: .en) == "English notes")
+        #expect(throws: UpdateChecker.CheckError.malformed) { try UpdateChecker.parseRelease(Data("{}".utf8)) }
+    }
+}
