@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://github.com/qizong007/today-dump/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v0.1.2%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="Download v0.1.2 DMG" />
+      <img src="https://img.shields.io/badge/Download-v0.1.3%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="Download v0.1.3 DMG" />
     </a>
   </p>
 
@@ -97,7 +97,7 @@ type: today-dump
 
 ## Install
 
-1. Download **`Today-Dump-0.1.2-macOS-arm64.dmg`** from [**Releases**](https://github.com/qizong007/today-dump/releases/latest).
+1. Download **`Today-Dump-0.1.3-macOS-arm64.dmg`** from [**Releases**](https://github.com/qizong007/today-dump/releases/latest).
 2. Open the `.dmg` and drag **Today Dump.app** into **Applications**.
 3. Launch **Today Dump** — signed with Developer ID and notarized by Apple.
 
