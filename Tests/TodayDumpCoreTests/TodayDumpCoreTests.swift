@@ -876,6 +876,14 @@ struct UpdateCheckerTests {
         #expect(!UpdateChecker.isNewer("garbage", than: "0.1.0"))
     }
 
+    @Test("Update prompt notes drop the manual install paragraph and flatten markdown")
+    func promptNotesAreCleaned() {
+        let body = "新功能简介。\n\n- **图标**：更好认\n- 修复 `bug`\n\n打开 `.dmg`，把 `Today Dump.app` 拖进 `Applications`。\n\n---\n\nIntro.\n\n- **Icon**: clearer\n\nOpen the `.dmg` and drag it."
+        let release = AppRelease(version: "0.1.5", pageURL: URL(string: "https://example.com")!, dmgURL: nil, notes: body)
+        #expect(release.promptNotes(for: .zhHans) == "新功能简介。\n\n• 图标：更好认\n• 修复 bug")
+        #expect(release.promptNotes(for: .en) == "Intro.\n\n• Icon: clearer")
+    }
+
     @Test("Parses the GitHub latest-release payload and picks the DMG")
     func parsesRelease() throws {
         let json = """
@@ -887,6 +895,7 @@ struct UpdateCheckerTests {
         let release = try UpdateChecker.parseRelease(Data(json.utf8))
         #expect(release.version == "0.1.3")
         #expect(release.dmgURL?.absoluteString == "https://example.com/a.dmg")
+        #expect(release.zipURL?.absoluteString == "https://example.com/a.zip")
         #expect(release.localizedNotes(for: .zhHans) == "中文说明")
         #expect(release.localizedNotes(for: .en) == "English notes")
         #expect(throws: UpdateChecker.CheckError.malformed) { try UpdateChecker.parseRelease(Data("{}".utf8)) }

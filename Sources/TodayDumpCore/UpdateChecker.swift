@@ -7,12 +7,15 @@ public struct AppRelease: Equatable, Sendable {
     public let pageURL: URL
     /// Direct download of the macOS DMG, when the release has one.
     public let dmgURL: URL?
+    /// The notarized `.app` zipped up; what the in-app updater downloads and installs.
+    public let zipURL: URL?
     public let notes: String
 
-    public init(version: String, pageURL: URL, dmgURL: URL?, notes: String) {
+    public init(version: String, pageURL: URL, dmgURL: URL?, zipURL: URL? = nil, notes: String) {
         self.version = version
         self.pageURL = pageURL
         self.dmgURL = dmgURL
+        self.zipURL = zipURL
         self.notes = notes
     }
 
@@ -25,6 +28,21 @@ public struct AppRelease: Equatable, Sendable {
             .filter { !$0.isEmpty }
         guard parts.count >= 2 else { return parts.first ?? "" }
         return lang == .en ? parts[1] : parts[0]
+    }
+
+    /// Notes for the in-app update prompt: the manual install paragraph (drag the `.dmg`…) is dropped,
+    /// since the app installs itself, and markdown is flattened to plain text with `•` bullets.
+    public func promptNotes(for lang: ResolvedLanguage) -> String {
+        localizedNotes(for: lang)
+            .components(separatedBy: "\n\n")
+            .filter { !$0.contains(".dmg") }
+            .joined(separator: "\n\n")
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .components(separatedBy: "\n")
+            .map { $0.hasPrefix("- ") ? "• " + $0.dropFirst(2) : $0 }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -77,7 +95,8 @@ public enum UpdateChecker {
         var version = payload.tag_name
         if version.first == "v" || version.first == "V" { version.removeFirst() }
         let dmg = payload.assets.first { $0.name.lowercased().hasSuffix(".dmg") }?.browser_download_url
-        return AppRelease(version: version, pageURL: payload.html_url, dmgURL: dmg, notes: payload.body ?? "")
+        let zip = payload.assets.first { $0.name.lowercased().hasSuffix(".zip") }?.browser_download_url
+        return AppRelease(version: version, pageURL: payload.html_url, dmgURL: dmg, zipURL: zip, notes: payload.body ?? "")
     }
 
     public static func fetchLatestRelease(currentVersion: String, session: URLSession = .shared) async throws -> AppRelease {

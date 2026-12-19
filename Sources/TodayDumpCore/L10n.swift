@@ -353,7 +353,7 @@ public struct L10n: Sendable {
     // MARK: - Updates
     public var menuCheckForUpdates: String { pick("检查更新…", "檢查更新…", "Check for Updates…") }
     public func menuUpdateAvailable(_ version: String) -> String {
-        pick("下载新版本 v\(version)…", "下載新版本 v\(version)…", "Download v\(version)…")
+        pick("更新到 v\(version)…", "更新到 v\(version)…", "Update to v\(version)…")
     }
     public var checkForUpdatesButton: String { pick("检查更新", "檢查更新", "Check for Updates") }
     public var updateChecking: String { pick("正在检查…", "正在檢查…", "Checking…") }
@@ -370,6 +370,28 @@ public struct L10n: Sendable {
         return notes.isEmpty ? head : head + "\n\n" + notes
     }
     public var updateDownloadButton: String { pick("下载更新", "下載更新", "Download") }
+    public var updateInstallButton: String { pick("立即更新", "立即更新", "Update Now") }
+    public func updateInstallingTitle(_ version: String) -> String {
+        pick("正在更新到 v\(version)", "正在更新到 v\(version)", "Updating to v\(version)")
+    }
+    public var updatePhaseDownloading: String { pick("正在下载…", "正在下載…", "Downloading…") }
+    public var updatePhaseVerifying: String { pick("正在校验签名…", "正在校驗簽名…", "Verifying signature…") }
+    public var updatePhaseInstalling: String { pick("正在安装…", "正在安裝…", "Installing…") }
+    public var updatePhaseRelaunching: String { pick("即将重新打开…", "即將重新打開…", "Relaunching…") }
+    public var updateInstallFailedTitle: String { pick("更新没有完成", "更新沒有完成", "The update didn't finish") }
+    public func updateInstallFailedBody(_ reason: String) -> String {
+        pick("\(reason)\n\n当前版本没有被改动。可以改为手动下载安装。",
+             "\(reason)\n\n目前版本沒有被改動。可以改為手動下載安裝。",
+             "\(reason)\n\nYour current version was left as is. You can download and install it manually instead.")
+    }
+    public var updateErrorNetwork: String { pick("下载失败，请检查网络连接。", "下載失敗，請檢查網路連線。", "The download failed. Check your internet connection.") }
+    public var updateErrorSignature: String {
+        pick("下载的安装包签名校验没有通过，为安全起见已放弃安装。", "下載的安裝包簽名校驗沒有通過，為安全起見已放棄安裝。", "The downloaded app failed the signature check, so it was not installed.")
+    }
+    public var updateErrorNotWritable: String {
+        pick("没有权限替换当前位置的 Today Dump。", "沒有權限替換目前位置的 Today Dump。", "Today Dump doesn't have permission to replace itself in its current location.")
+    }
+    public var updateErrorPackage: String { pick("安装包内容不完整。", "安裝包內容不完整。", "The downloaded package is incomplete.") }
     public var updateViewReleaseButton: String { pick("查看详情", "查看詳情", "Release Notes") }
     public var updateLaterButton: String { pick("稍后", "稍後", "Later") }
     public var updateUpToDateTitle: String { pick("已是最新版本", "已是最新版本", "You're up to date") }

@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 import TodayDumpCore
 
 /// Checks GitHub Releases for a newer Today Dump.
@@ -16,6 +17,9 @@ final class UpdateController {
     }
 
     private(set) var state: State = .idle
+    private(set) var isInstalling = false
+    @ObservationIgnored private let installProgress = UpdateInstallProgress()
+    @ObservationIgnored private var progressWindow: NSWindow?
 
     var availableRelease: AppRelease? {
         if case let .available(release) = state { return release }
@@ -88,25 +92,119 @@ final class UpdateController {
     // MARK: - Alerts
 
     func presentAvailable(_ release: AppRelease) {
+        guard !isInstalling else {
+            progressWindow?.makeKeyAndOrderFront(nil)
+            return
+        }
         let t = l10n()
+        let teamID = AppInstaller.runningTeamID()
+        // Self-update needs a Developer ID–signed build and a ZIP asset; otherwise fall back to the DMG.
+        let canInstall = teamID != nil && release.zipURL != nil
+
         let alert = NSAlert()
         alert.messageText = t.updateAvailableTitle(release.version)
         alert.informativeText = t.updateAvailableBody(
             current: currentVersion,
-            notes: Self.trimmedNotes(release.localizedNotes(for: t.lang))
+            notes: Self.trimmedNotes(release.promptNotes(for: t.lang))
         )
         alert.alertStyle = .informational
-        alert.addButton(withTitle: t.updateDownloadButton)
+        alert.addButton(withTitle: canInstall ? t.updateInstallButton : t.updateDownloadButton)
         alert.addButton(withTitle: t.updateViewReleaseButton)
         alert.addButton(withTitle: t.updateLaterButton)
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            NSWorkspace.shared.open(release.dmgURL ?? release.pageURL)
+            if canInstall, let teamID {
+                install(release, teamID: teamID)
+            } else {
+                NSWorkspace.shared.open(release.dmgURL ?? release.pageURL)
+            }
         case .alertSecondButtonReturn:
             NSWorkspace.shared.open(release.pageURL)
         default:
             break
+        }
+    }
+
+    // MARK: - In-app install
+
+    private func install(_ release: AppRelease, teamID: String) {
+        guard !isInstalling else { return }
+        isInstalling = true
+        let t = l10n()
+        installProgress.title = t.updateInstallingTitle(release.version)
+        installProgress.phase = t.updatePhaseDownloading
+        installProgress.fraction = nil
+        showProgressWindow()
+
+        let progress = installProgress
+        Task { [weak self] in
+            do {
+                let installed = try await AppInstaller.install(release, teamID: teamID) { phase in
+                    Task { @MainActor in
+                        switch phase {
+                        case let .downloading(fraction):
+                            progress.phase = t.updatePhaseDownloading
+                            progress.fraction = fraction
+                        case .verifying:
+                            progress.phase = t.updatePhaseVerifying
+                            progress.fraction = nil
+                        case .installing:
+                            progress.phase = t.updatePhaseInstalling
+                            progress.fraction = nil
+                        }
+                    }
+                }
+                progress.phase = t.updatePhaseRelaunching
+                progress.fraction = 1
+                try? await Task.sleep(for: .milliseconds(500))
+                AppInstaller.relaunch(installed)
+            } catch {
+                guard let self else { return }
+                self.isInstalling = false
+                self.progressWindow?.close()
+                self.progressWindow = nil
+                self.presentInstallFailed(error, release: release)
+            }
+        }
+    }
+
+    private func showProgressWindow() {
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 96),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.level = .floating
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: UpdateInstallProgressView(progress: installProgress))
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        progressWindow = window
+    }
+
+    private func presentInstallFailed(_ error: Error, release: AppRelease) {
+        let t = l10n()
+        let reason: String = switch error as? AppInstaller.InstallError {
+        case .badSignature: t.updateErrorSignature
+        case .notWritable: t.updateErrorNotWritable
+        case .badPackage: t.updateErrorPackage
+        case .network, nil: t.updateErrorNetwork
+        }
+        let alert = NSAlert()
+        alert.messageText = t.updateInstallFailedTitle
+        alert.informativeText = t.updateInstallFailedBody(reason)
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: t.updateDownloadButton)
+        alert.addButton(withTitle: t.updateLaterButton)
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(release.dmgURL ?? release.pageURL)
         }
     }
 
@@ -131,13 +229,42 @@ final class UpdateController {
         alert.runModal()
     }
 
-    /// Keeps the alert compact: markdown markers stripped, long notes cut.
-    private static func trimmedNotes(_ notes: String) -> String {
-        let plain = notes
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "`", with: "")
+    /// Keeps the alert compact: long notes are cut.
+    private static func trimmedNotes(_ plain: String) -> String {
         let limit = 600
         guard plain.count > limit else { return plain }
         return String(plain.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+}
+
+@MainActor
+@Observable
+final class UpdateInstallProgress {
+    var title: String = ""
+    var phase: String = ""
+    /// nil = indeterminate.
+    var fraction: Double?
+}
+
+private struct UpdateInstallProgressView: View {
+    let progress: UpdateInstallProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(progress.title)
+                .font(.system(size: 13, weight: .semibold))
+            if let fraction = progress.fraction {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            Text(progress.phase)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 22)
+        .padding(.bottom, 16)
+        .frame(width: 320, alignment: .leading)
     }
 }
