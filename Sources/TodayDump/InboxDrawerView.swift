@@ -391,20 +391,24 @@ struct InboxDrawerView: View {
         let isPopped = !uiState.isExpanded && uiState.isReminderPopped && hasActiveReminder
         let topEarRadius: CGFloat = uiState.isExpanded ? earWidth : 10
         let bottomRadius: CGFloat = uiState.isExpanded ? 22 : (isPopped ? 15 : 11)
+        let isDetached = uiState.isDetached
         let shape = DrawerSilhouetteShape(
             topCornerRadius: topEarRadius,
-            bottomCornerRadius: bottomRadius
+            bottomCornerRadius: bottomRadius,
+            isDetached: isDetached
         )
         let collapsedDisplayWidth = uiState.compactWidth + (isPopped ? uiState.reminderPopExtraWidth : 0)
         let collapsedDisplayHeight = uiState.compactHeight + (isPopped ? uiState.reminderPopExtraHeight : 0)
         let targetWidth = uiState.isExpanded ? (drawerWidth + earWidth * 2) : collapsedDisplayWidth
-        let headerHeight = uiState.isExpanded ? max(uiState.compactHeight, 34) : collapsedDisplayHeight
+        let headerHeight = uiState.isExpanded
+            ? (isDetached ? 36 : max(uiState.compactHeight, 34))
+            : collapsedDisplayHeight
 
         return VStack(spacing: 0) {
             ZStack {
                 collapsedTopStrip(earInset: 10, isPopped: isPopped)
                     .frame(width: collapsedDisplayWidth, height: collapsedDisplayHeight)
-                    .opacity(uiState.isExpanded ? 0 : 1)
+                    .opacity(uiState.isExpanded || isDetached ? 0 : 1)
                     .animation(
                         uiState.isExpanded
                             ? .easeOut(duration: 0.14)
@@ -480,10 +484,10 @@ struct InboxDrawerView: View {
                 )
         )
         .shadow(
-            color: isPopped ? alertRed.opacity(0.28) : .clear,
-            radius: isPopped ? 10 : 0,
+            color: isPopped ? alertRed.opacity(0.28) : (isDetached ? Color.black.opacity(0.32) : .clear),
+            radius: isPopped ? 10 : (isDetached ? 12 : 0),
             x: 0,
-            y: isPopped ? 3 : 0
+            y: isPopped ? 3 : (isDetached ? 5 : 0)
         )
         .overlay(alignment: .bottom) {
             if uiState.isExpanded, let message = store.transientMessage {

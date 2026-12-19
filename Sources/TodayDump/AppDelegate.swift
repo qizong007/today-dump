@@ -115,15 +115,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Renders a crisp dot menu bar icon reflecting Big 3 states:
-    /// Emerald = completed, Warm Gold = in focus, Ring = pending, Dim = empty.
+    /// Menu bar icon: a small capsule (a nod to the notch drawer) holding three fixed Big 3 slots,
+    /// so it stays recognisable even with one or zero items.
+    /// Emerald = done, Warm Gold = in focus, Ring = pending, faint pip = open slot.
     /// Reads live NSAppearance.currentDrawing() inside drawingHandler for zero-CPU wallpaper adaptation.
     private func updateStatusItemIcon(force: Bool = false) {
         guard let button = statusItem.button else { return }
 
         let items = store.document.big3Items
-        let totalDots = items.isEmpty ? 3 : items.count
-        let dotStates: [StatusDotState] = (0..<totalDots).map { idx in
+        let slotCount = max(3, items.count)
+        let dotStates: [StatusDotState] = (0..<slotCount).map { idx in
             guard idx < items.count else { return .empty }
             let item = items[idx]
             if item.isDone { return .done }
@@ -134,53 +135,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if force || dotStates != lastIconSignature {
             lastIconSignature = dotStates
 
-            let dotDiameter: CGFloat = 4.6
-            let spacing: CGFloat = 3.4
-            let totalContentWidth = CGFloat(totalDots) * dotDiameter + CGFloat(max(0, totalDots - 1)) * spacing
             let width: CGFloat = 28
             let height: CGFloat = 18
-            let startX = (width - totalContentWidth) / 2
+            let capsuleRect = NSRect(x: 1.5, y: 3.0, width: width - 3, height: 12)
+            let dotDiameter: CGFloat = 4.8
+            let spacing: CGFloat = 2.8
+            let contentWidth = CGFloat(slotCount) * dotDiameter + CGFloat(slotCount - 1) * spacing
+            let startX = capsuleRect.midX - contentWidth / 2
+            let allDone = !items.isEmpty && dotStates.prefix(items.count).allSatisfy { $0 == .done }
 
-            let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
                 let isDarkBar = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                let centerY = rect.midY
+                let ink: NSColor = isDarkBar ? .white : .black
 
-                for i in 0..<totalDots {
+                // Capsule frame: soft fill + hairline outline; turns emerald once every Big 3 is done.
+                let capsule = NSBezierPath(
+                    roundedRect: capsuleRect.insetBy(dx: 0.5, dy: 0.5),
+                    xRadius: (capsuleRect.height - 1) / 2,
+                    yRadius: (capsuleRect.height - 1) / 2
+                )
+                let doneGreen = NSColor(calibratedRed: 0.22, green: 0.85, blue: 0.60, alpha: 1.0)
+                (allDone ? doneGreen.withAlphaComponent(0.16) : ink.withAlphaComponent(isDarkBar ? 0.10 : 0.07)).setFill()
+                capsule.fill()
+                (allDone ? doneGreen.withAlphaComponent(0.85) : ink.withAlphaComponent(isDarkBar ? 0.55 : 0.50)).setStroke()
+                capsule.lineWidth = 1.0
+                capsule.stroke()
+
+                let centerY = capsuleRect.midY
+                for i in 0..<slotCount {
                     let x = startX + CGFloat(i) * (dotDiameter + spacing)
                     let dotRect = NSRect(x: x, y: centerY - dotDiameter / 2, width: dotDiameter, height: dotDiameter)
 
                     switch dotStates[i] {
                     case .done:
-                        let glowRect = dotRect.insetBy(dx: -1.1, dy: -1.1)
-                        NSColor(calibratedRed: 0.20, green: 0.85, blue: 0.60, alpha: 0.34).setFill()
-                        NSBezierPath(ovalIn: glowRect).fill()
-
-                        NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.62, alpha: 1.0).setFill()
+                        doneGreen.setFill()
                         NSBezierPath(ovalIn: dotRect).fill()
 
                     case .focused:
-                        let glowRect = dotRect.insetBy(dx: -1.2, dy: -1.2)
-                        NSColor(calibratedRed: 0.96, green: 0.76, blue: 0.42, alpha: 0.38).setFill()
-                        NSBezierPath(ovalIn: glowRect).fill()
-
                         NSColor(calibratedRed: 0.97, green: 0.77, blue: 0.42, alpha: 1.0).setFill()
                         NSBezierPath(ovalIn: dotRect).fill()
 
                     case .pending:
-                        let ringColor = isDarkBar
-                            ? NSColor.white.withAlphaComponent(0.62)
-                            : NSColor.black.withAlphaComponent(0.58)
-                        ringColor.setStroke()
-                        let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.55, dy: 0.55))
-                        path.lineWidth = 1.15
+                        ink.withAlphaComponent(isDarkBar ? 0.85 : 0.75).setStroke()
+                        let path = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.6, dy: 0.6))
+                        path.lineWidth = 1.2
                         path.stroke()
 
                     case .empty:
-                        let dimColor = isDarkBar
-                            ? NSColor.white.withAlphaComponent(0.32)
-                            : NSColor.black.withAlphaComponent(0.28)
-                        dimColor.setFill()
-                        NSBezierPath(ovalIn: dotRect).fill()
+                        // Open slot: a small faint pip, clearly quieter than a real task.
+                        ink.withAlphaComponent(isDarkBar ? 0.30 : 0.26).setFill()
+                        NSBezierPath(ovalIn: dotRect.insetBy(dx: 1.1, dy: 1.1)).fill()
                     }
                 }
                 return true
@@ -209,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if event.type == .rightMouseUp {
             showStatusMenu()
         } else if store.settings.triggerMode == .menuBarAndShortcut {
-            panelController.toggleFromMenuBar()
+            panelController.toggleFromMenuBar(anchor: statusItemScreenFrame)
         } else {
             showStatusMenu()
         }
@@ -287,7 +291,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuToggleDrawer() {
-        panelController.toggleFromMenuBar()
+        panelController.toggleFromMenuBar(anchor: statusItemScreenFrame)
+    }
+
+    /// Where the menu bar icon sits on screen, so the drawer can open right under it.
+    private var statusItemScreenFrame: NSRect? {
+        guard let window = statusItem.button?.window else { return nil }
+        return window.frame
     }
 
     @objc private func menuOpenSettings() {

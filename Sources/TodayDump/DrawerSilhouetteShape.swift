@@ -5,6 +5,8 @@ struct DrawerSilhouetteShape: InsettableShape {
     var topCornerRadius: CGFloat
     var bottomCornerRadius: CGFloat
     var insetAmount: CGFloat = 0
+    /// Detached popover posture (opened from the menu bar icon): a plain rounded card, no bezel ears.
+    var isDetached: Bool = false
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(topCornerRadius, bottomCornerRadius) }
@@ -22,6 +24,9 @@ struct DrawerSilhouetteShape: InsettableShape {
 
     func path(in rawRect: CGRect) -> Path {
         let rect = rawRect.insetBy(dx: insetAmount, dy: insetAmount)
+        if isDetached {
+            return Path(roundedRect: rect, cornerRadius: max(0, 16 - insetAmount), style: .continuous)
+        }
         let topR = min(topCornerRadius, rect.width * 0.25, rect.height * 0.45)
         let botR = min(bottomCornerRadius, (rect.width - topR * 2) * 0.5, rect.height - topR)
 

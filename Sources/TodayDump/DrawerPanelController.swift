@@ -23,6 +23,8 @@ final class DrawerUIState {
     var isExpanded: Bool = false
     var isPinned: Bool = false
     var isHoveringTrigger: Bool = false
+    /// Opened from the menu bar icon: shown as a card under the icon instead of the notch drawer.
+    var isDetached: Bool = false
     var showArchiveView: Bool = false
     var selectedArchiveDateKey: String? = nil
     var hasActiveDraftText: Bool = false
@@ -151,6 +153,10 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     private let drawerWidth: CGFloat = 440
     private let earWidth: CGFloat = 14
     private let expandedCanvasHeight: CGFloat = 580
+    /// Transparent room around the detached card so its drop shadow is not clipped by the panel edge.
+    private let detachedShadowMargin: CGFloat = 18
+    private var detachedFrame: NSRect?
+    private var isDetachedClosing = false
 
     init(store: DumpStore, onOpenSettings: @escaping @MainActor () -> Void) {
         self.store = store
@@ -177,15 +183,16 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func toggleFromMenuBar() {
+    /// `anchor` is the status item's frame in screen coordinates; when given, the drawer opens right under it.
+    func toggleFromMenuBar(anchor: NSRect? = nil) {
         if uiState.isExpanded {
             collapse()
         } else {
-            expand(source: .menuBar)
+            expand(source: .menuBar, anchor: anchor)
         }
     }
 
-    func expand(source: DrawerOpenSource) {
+    func expand(source: DrawerOpenSource, anchor: NSRect? = nil) {
         hoverDwellTask?.cancel()
         hoverDwellTask = nil
         hoverExitTask?.cancel()
@@ -207,6 +214,11 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
                 activeReminder.isBig3 ? nil : activeReminder.itemID,
                 uiState.scrollToReminderTrigger.token + 1
             )
+        }
+
+        if source == .menuBar, let anchor {
+            expandDetached(below: anchor)
+            return
         }
 
         let screen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first
@@ -278,6 +290,11 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
 
         guard uiState.isExpanded else { return }
 
+        if uiState.isDetached {
+            collapseDetached()
+            return
+        }
+
         // Asymmetric collapse curve: slightly crisper, taut glide back into the top bezel.
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88, blendDuration: 0.10)) {
             uiState.isExpanded = false
@@ -291,6 +308,104 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         collapseShrinkTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(420))
             guard let self, !Task.isCancelled, !self.uiState.isExpanded else { return }
+            self.settleCollapsedFrame()
+        }
+    }
+
+    // MARK: - Detached (menu bar icon) posture
+
+    private func detachedCardFrame(below anchor: NSRect, on screen: NSScreen) -> NSRect {
+        let width = drawerWidth + earWidth * 2 + detachedShadowMargin * 2
+        let gap: CGFloat = 5
+        let top = min(anchor.minY, screen.visibleFrame.maxY) - gap
+        let height = min(expandedCanvasHeight, top - screen.visibleFrame.minY - 8)
+        let minX = screen.frame.minX + 4
+        let maxX = screen.frame.maxX - width - 4
+        let originX = min(max(anchor.midX - width / 2, minX), maxX)
+        return NSRect(x: round(originX), y: round(top - height), width: round(width), height: round(height))
+    }
+
+    private func expandDetached(below anchor: NSRect) {
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor) })
+            ?? currentScreen ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen else { return }
+        applyScreenMetrics(screen)
+
+        isDetachedClosing = false
+        let frame = detachedCardFrame(below: anchor, on: screen)
+        detachedFrame = frame
+
+        // Hide first, then swap layout + frame in one go, then fade in: no morph from the notch pill.
+        panel.alphaValue = 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        panel.pinnedTargetFrame = frame
+        panel.setFrame(frame, display: false)
+        CATransaction.commit()
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            uiState.isDetached = true
+            uiState.isExpanded = true
+        }
+
+        panel.allowsKeyActivation = true
+        panel.makeKeyAndOrderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, self.uiState.isExpanded else { return }
+            self.panel.makeKey()
+            self.uiState.focusCaptureTrigger += 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.uiState.isExpanded else { return }
+            self.store.reloadFromDisk(force: false)
+        }
+    }
+
+    private func collapseDetached() {
+        guard !isDetachedClosing else { return }
+        isDetachedClosing = true
+        panel.allowsKeyActivation = false
+        panel.resignKey()
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.13
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                self?.finishDetachedCollapse()
+            }
+        })
+    }
+
+    private func finishDetachedCollapse() {
+        guard isDetachedClosing else { return }
+        isDetachedClosing = false
+        detachedFrame = nil
+
+        panel.orderOut(nil)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            uiState.isExpanded = false
+            uiState.isDetached = false
+            uiState.showArchiveView = false
+            uiState.selectedArchiveDateKey = nil
+        }
+        panel.alphaValue = 1
+
+        // Let SwiftUI lay out the collapsed pill before the notch strip (hover mode / active reminder) reappears.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.uiState.isExpanded else { return }
             self.settleCollapsedFrame()
         }
     }
@@ -368,7 +483,13 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
         if let screen = TopBezelGeometry.targetScreen() ?? NSScreen.main ?? NSScreen.screens.first {
             applyScreenMetrics(screen)
         }
-        if uiState.isExpanded {
+        if uiState.isExpanded, uiState.isDetached {
+            // Stay put under the menu bar icon; a Big 3 change must not yank the card back to the notch.
+            if let detachedFrame, !isDetachedClosing {
+                panel.pinnedTargetFrame = detachedFrame
+                panel.setFrame(detachedFrame, display: true)
+            }
+        } else if uiState.isExpanded {
             guard let metrics = currentMetrics else { return }
             let expandedFrame = metrics.expandedFrame(
                 drawerWidth: drawerWidth,
@@ -727,6 +848,9 @@ final class DrawerPanelController: NSObject, NSWindowDelegate {
     }
 
     private func activeDrawerHitRect() -> NSRect {
+        if uiState.isDetached, let detachedFrame {
+            return detachedFrame.insetBy(dx: detachedShadowMargin, dy: 0)
+        }
         guard let metrics = currentMetrics else { return panel.frame }
         let width = drawerWidth + earWidth * 2
         let height: CGFloat = 540
