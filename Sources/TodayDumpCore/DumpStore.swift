@@ -209,12 +209,13 @@ public final class DumpStore {
     }
 
     /// Previous day's Big 3 candidates available to fill today when today's Big 3 is empty.
+    /// Unfinished Big 3 items from the most recent earlier day. Empty when that day's Big 3 were all done,
+    /// so finished work is never offered again.
     public var previousDayBig3Candidates: [Big3Item] {
         guard let latest = document.archives.first(where: { $0.dateKey < document.activeDateKey && !$0.big3.isEmpty }) else {
             return []
         }
-        let unfinished = latest.big3.filter { !$0.isDone }
-        return unfinished.isEmpty ? latest.big3 : unfinished
+        return latest.big3.filter { !$0.isDone }
     }
 
     public var completedInboxTodoCount: Int {
