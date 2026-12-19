@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://github.com/qizong007/today-dump/releases/latest">
-      <img src="https://img.shields.io/badge/下载-v0.1.3%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="下载 v0.1.3 DMG" />
+      <img src="https://img.shields.io/badge/下载-v0.1.4%20(.dmg)-F5C26B?style=for-the-badge&logo=apple&logoColor=000000" alt="下载 v0.1.4 DMG" />
     </a>
   </p>
 
@@ -97,7 +97,7 @@ type: today-dump
 
 ## 下载安装
 
-1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.3-macOS-arm64.dmg`**。
+1. 前往 [**Releases**](https://github.com/qizong007/today-dump/releases/latest) 下载 **`Today-Dump-0.1.4-macOS-arm64.dmg`**。
 2. 打开 `.dmg`，将 **Today Dump.app** 拖入 **Applications**。
 3. 打开即可使用（已完成 Developer ID 正式签名与 Apple 官方公证）。
 
